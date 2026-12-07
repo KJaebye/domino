@@ -1397,6 +1397,7 @@ ENGLISH = {'语言偏好保存在本机；请使用 domino language zh 或 domin
  '未设置': 'Not set',
  '空值': 'Empty value',
  'Domino 已接管终端代理': 'Domino manages the terminal proxy',
+ '代理端口未就绪，终端代理已暂停': 'Proxy port unavailable; terminal proxy suspended',
  ' · 保留手动设置': ' · manual settings preserved',
  ' · 跳过只读变量': ' · read-only variables skipped',
  '已设置（值已隐藏）': 'Set (value hidden)',

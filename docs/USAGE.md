@@ -340,7 +340,7 @@ domino restart   # 重启并重新接通支持的桌面系统代理
 
 普通安装不自动接通系统代理；配置好订阅后可运行 `domino start`。`catch` 成功后自动执行开启流程，已有安装保留当前配置和节点选择。Ubuntu GNOME 桌面通过当前用户的 GSettings 与会话 D-Bus 管理代理；SSH 调用可使用同一用户已有的 GNOME 会话。Ubuntu Server / 无 GNOME 会话时沿用 systemd 服务管理，明确提示代理入口已就绪，终端应用使用 `domino shell on`；不修改 `/etc/environment`、APT 配置或其他用户的代理。该桌面代理机制参见 [GNOME 官方文档](https://help.gnome.org/gnome-help/net-proxy.html)。原 `domino proxy status/on/off` 保留为隐藏的兼容入口，用于单独检查或修改系统代理，以及 `--service 'Wi-Fi'` 等高级操作。
 
-**终端代理仍独立管理。** `domino shell on/off/status` 管理当前用户的终端代理策略，服务启停不会改写 `http_proxy`、`https_proxy` 等 shell 变量或终端策略。系统代理与终端代理都不是全流量接管；应用是否读取这些设置取决于程序本身。
+**终端代理策略仍独立管理。** `domino shell on/off/status` 管理当前用户的终端代理偏好，服务启停不改写这项偏好。已接入的自动模式终端在命令返回或下次提示符时检查本地代理端口：`stop` 后端口不可用，恢复仍由 Domino 管理的原变量，避免程序继续连接已停止的端口；`start` 后端口恢复，按开启的策略重新接入。策略关闭时不会自动开启。系统代理与终端代理都不是全流量接管；应用是否读取这些设置取决于程序本身。
 
 全新 macOS / Linux 安装的终端策略均默认为 `off`，与是否提供订阅无关。已有策略在重装、升级和重新部署时保留；尚无策略的旧安装中，只有完整匹配已识别旧版 Linux 固定导出模板的环境才迁移为 `on`，旧版 macOS 迁移为 `off`。`--no-shell-env` 跳过本次 shell 环境修改并保留此前设置，不会撤销旧代理环境或重置策略。
 
@@ -357,7 +357,7 @@ domino shell off    # 关闭策略，并恢复仍由 Domino 管理的原变量
 
 包装函数逐个管理 `http_proxy`、`https_proxy`、`all_proxy`、`no_proxy` 及其大写形式。开启前保存变量是否存在、值及是否 export；重复开启保留最初基线，关闭时仅恢复仍属于 Domino 的变量。手动赋值、`unset` 或更改 export 属性后，该变量脱离管理，不会在下次提示符被覆盖；自动启动同步也保护已有、未归 Domino 管理的变量。显式在本机执行 `domino shell on` 可以重新接管它们，并保存此时的基线。无法检测把变量手动赋成完全相同值且属性不变的操作。嵌套 shell 继承管理元数据，避免把 Domino 值误存为原始基线；子 shell 不会凭空恢复父 shell 未 export 的变量。
 
-其他已接入终端在下一次提示符同步策略；没有加载器的终端不会自动改变。普通 CLI 子进程只能确认策略写入，不能修改或断言父 shell 已应用；机器结果始终标明 `policy_only: true`、`current_shell_applied: false`。远端 `domino USER@IP shell on/off` 只操作目标用户策略，不会把远端代理应用到调用方终端。UI 支持 `/shell`、`/shell status`、`/shell on`、`/shell off`，同样只改变当前目标策略，退出 UI 后已接入 shell 在下次提示符同步。
+其他已接入终端在下一次提示符同步策略和本地端口状态；没有加载器的终端不会自动改变。端口不可用时显示“代理端口未就绪，终端代理已暂停”，暂停期间保留原有基线；手动修改的变量不会在重新启动时被覆盖。普通 CLI 子进程只能确认策略写入，不能修改或断言父 shell 已应用；机器结果始终标明 `policy_only: true`、`current_shell_applied: false`。远端 `domino USER@IP shell on/off` 只操作目标用户策略，不会把远端代理应用到调用方终端。UI 支持 `/shell`、`/shell status`、`/shell on`、`/shell off`，同样只改变当前目标策略，退出 UI 后已接入 shell 在下次提示符同步；已经运行的 UI 或其他应用保留启动时继承的环境。
 
 临时显式环境命令继续保留，不等同于持久化策略：
 

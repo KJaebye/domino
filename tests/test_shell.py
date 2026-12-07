@@ -7,9 +7,11 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import socketserver
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -173,6 +175,25 @@ export NO_PROXY="$no_proxy"
 
 
 class RealShellTests(unittest.TestCase):
+    def start_proxy(self):
+        class Listener(socketserver.TCPServer):
+            allow_reuse_address = True
+
+        class Handler(socketserver.BaseRequestHandler):
+            def handle(self):
+                pass
+
+        self.listener = Listener(('127.0.0.1', self.port), Handler)
+        self.port = self.listener.server_address[1]
+        threading.Thread(target=self.listener.serve_forever,
+                         kwargs={'poll_interval': 0.01}, daemon=True).start()
+
+    def stop_proxy(self):
+        if self.listener is not None:
+            self.listener.shutdown()
+            self.listener.server_close()
+            self.listener = None
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='domino-shell-')
         self.addCleanup(self.temp.cleanup)
@@ -180,10 +201,28 @@ class RealShellTests(unittest.TestCase):
         self.home = self.root / 'home'
         self.home.mkdir()
         self.app = self.root / 'app with spaces'
+        self.port = 0
+        self.start_proxy()
+        self.addCleanup(self.stop_proxy)
+        case = self
+
+        class Control(socketserver.BaseRequestHandler):
+            def handle(self):
+                if self.request.recv(16) == b'stop':
+                    case.stop_proxy()
+                else:
+                    case.start_proxy()
+                self.request.sendall(b'ok')
+
+        controller = socketserver.TCPServer(('127.0.0.1', 0), Control)
+        self.addCleanup(controller.server_close)
+        self.addCleanup(controller.shutdown)
+        threading.Thread(target=controller.serve_forever,
+                         kwargs={'poll_interval': 0.01}, daemon=True).start()
         (self.app / 'cli').mkdir(parents=True)
         (self.app / 'data').mkdir()
         shutil.copyfile(Path(shell.__file__), self.app / 'cli/domino_shell.py')
-        (self.app / 'data/config.json').write_text('{"mixed-port":19876}')
+        (self.app / 'data/config.json').write_text(json.dumps({'mixed-port': self.port}))
         self.policy(False)
         self.loader = self.root / 'proxy.env'
         self.loader.write_text(shell.integration(self.app, sys.executable))
@@ -191,7 +230,7 @@ class RealShellTests(unittest.TestCase):
         self.bin.mkdir()
         command = self.bin / 'domino'
         command.write_text(f'''#!{sys.executable}
-import json, os, sys
+import json, os, socket, sys
 from pathlib import Path
 args = sys.argv[1:]
 if len(args)>1 and args[1]=='shell' and args[0].lower().rstrip('.') in ('localhost','127.0.0.1','::1','[::1]'):
@@ -201,6 +240,10 @@ if args == ['fail']:
     raise SystemExit(17)
 if args[:1] == ['env']:
     print('export http_proxy=http://manual:444; export DOMINO_SHELL_MODE=manual')
+elif args in (['start'], ['stop']):
+    with socket.create_connection({controller.server_address!r}, timeout=2) as connection:
+        connection.sendall(args[0].encode())
+        assert connection.recv(2) == b'ok'
 elif args[:1] == ['shell'] and len(args) > 1 and args[1] in ('on', 'off'):
     Path({str(self.app / 'shell-policy.json')!r}).write_text(json.dumps({{'version': 1, 'enabled': args[1] == 'on'}}))
 elif '--json' in args:
@@ -236,6 +279,112 @@ elif '--json' in args:
     def source(self):
         return '. ' + shlex.quote(str(self.loader))
 
+    def test_stop_restores_baselines_and_start_resumes_without_changing_policy(self):
+        for name in ('bash', 'zsh'):
+            with self.subTest(shell=name):
+                self.policy(False)
+                result = self.run_shell(name, f'''
+http_proxy=http://original:7897
+export https_proxy=''
+{self.source()}
+domino shell on
+domino stop
+printf 'STOP=%s,https=<%s>,ALL=<%s>\\n' "$http_proxy" "$https_proxy" "${{ALL_PROXY+set}}"
+{shlex.quote(sys.executable)} -I -c 'import json,sys; print("POLICY=" + str(json.load(open(sys.argv[1]))["enabled"]))' {shlex.quote(str(self.app / 'shell-policy.json'))}
+{shlex.quote(sys.executable)} -I -c 'import os; print("EXPORT=" + str("http_proxy" in os.environ) + "," + str("https_proxy" in os.environ))'
+domino shell status
+domino start
+printf 'START=%s,%s\\n' "$http_proxy" "$all_proxy"
+domino shell off
+printf 'BASE=%s,https=<%s>\\n' "$http_proxy" "$https_proxy"
+''')
+                self.assertIn('STOP=http://original:7897,https=<>,ALL=<>', result.stdout)
+                self.assertIn('POLICY=True', result.stdout)
+                self.assertIn('EXPORT=False,True', result.stdout)
+                self.assertIn('代理端口未就绪，终端代理已暂停', result.stdout)
+                self.assertIn(f'START=http://127.0.0.1:{self.port},socks5h://127.0.0.1:{self.port}', result.stdout)
+                self.assertIn('BASE=http://original:7897,https=<>', result.stdout)
+
+    def test_prompt_observes_external_stop_and_keeps_manual_changes_on_resume(self):
+        for name in ('bash', 'zsh'):
+            with self.subTest(shell=name):
+                self.policy(True)
+                result = self.run_shell(name, f'''
+{self.source()}
+command domino stop
+false
+_domino_shell_prompt
+printf 'STOP_RC=%s,HTTP=<%s>\\n' "$?" "${{http_proxy+set}}"
+export http_proxy=http://manual:7897
+domino start
+printf 'START=%s,%s\\n' "$http_proxy" "$https_proxy"
+domino shell off
+domino stop
+domino start
+printf 'OFF=%s,HTTPS=<%s>\\n' "$http_proxy" "${{https_proxy+set}}"
+''')
+                self.assertIn('STOP_RC=1,HTTP=<>', result.stdout)
+                self.assertIn(f'START=http://manual:7897,http://127.0.0.1:{self.port}', result.stdout)
+                self.assertIn('OFF=http://manual:7897,HTTPS=<>', result.stdout)
+
+    def test_stopped_startup_and_nested_shell_resume_without_inventing_baseline(self):
+        for name in ('bash', 'zsh'):
+            with self.subTest(shell=name):
+                self.policy(True)
+                child = f'''{self.source()}
+domino start
+printf 'CHILD_START=%s\\n' "$http_proxy"
+domino shell off
+printf 'CHILD_BASE=<%s>\\n' "${{http_proxy+set}}"
+'''
+                child_args = 'bash --noprofile --norc' if name == 'bash' else 'zsh -f'
+                result = self.run_shell(name, f'''
+command domino stop
+{self.source()}
+printf 'STOPPED_STARTUP=<%s>\\n' "${{http_proxy+set}}"
+domino start
+http_proxy=http://unexported:7897
+_domino_shell_unexport http_proxy
+domino shell on
+domino stop
+{child_args} -ic {shlex.quote(child)}
+_domino_shell_sync
+printf 'PARENT_BASE=%s\\n' "$http_proxy"
+''')
+                self.assertIn('STOPPED_STARTUP=<>', result.stdout)
+                self.assertIn(f'CHILD_START=http://127.0.0.1:{self.port}', result.stdout)
+                self.assertIn('CHILD_BASE=<>', result.stdout)
+                self.assertIn('PARENT_BASE=http://unexported:7897', result.stdout)
+
+    def test_curl_connects_directly_after_stop_with_no_proxy_baseline(self):
+        curl = shutil.which('curl')
+        if not curl:
+            self.skipTest('curl unavailable')
+
+        class Origin(socketserver.BaseRequestHandler):
+            def handle(self):
+                self.request.recv(4096)
+                self.request.sendall(b'HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok')
+
+        server = socketserver.TCPServer(('127.0.0.1', 0), Origin)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever,
+                         kwargs={'poll_interval': 0.01}, daemon=True).start()
+        for name in ('bash', 'zsh'):
+            with self.subTest(shell=name):
+                if self.listener is None:
+                    self.start_proxy()
+                self.policy(False)
+                result = self.run_shell(name, f'''
+{self.source()}
+domino shell on
+domino stop
+{shlex.quote(curl)} --noproxy '' --fail --silent --show-error --max-time 2 http://127.0.0.1:{server.server_address[1]}/
+printf '\\nCURL_RC=%s\\n' "$?"
+''')
+                self.assertIn('ok\nCURL_RC=0', result.stdout)
+
     def test_on_repeat_off_restores_export_presence_and_empty(self):
         for name in ('bash', 'zsh'):
             with self.subTest(shell=name):
@@ -252,7 +401,7 @@ domino shell off
 printf 'RESTORED=%s,https=<%s>,HTTP=<%s>\\n' "$http_proxy" "$https_proxy" "${{HTTP_PROXY+set}}"
 {shlex.quote(sys.executable)} -I -c 'import os; print("EXPORT=" + str("http_proxy" in os.environ) + "," + str("https_proxy" in os.environ))'
 ''')
-                self.assertIn('ON=http://127.0.0.1:19876,socks5h://127.0.0.1:19876', result.stdout)
+                self.assertIn(f'ON=http://127.0.0.1:{self.port},socks5h://127.0.0.1:{self.port}', result.stdout)
                 self.assertIn('RESTORED=http://manual:7897,https=<>,HTTP=<>', result.stdout)
                 self.assertIn('EXPORT=False,True', result.stdout)
 
@@ -275,10 +424,10 @@ printf 'REON=%s\\n' "$https_proxy"
 domino shell off
 printf 'REOFF=%s\\n' "$https_proxy"
 ''')
-                self.assertIn('AUTO=http://manual:7897,http://127.0.0.1:19876', result.stdout)
+                self.assertIn(f'AUTO=http://manual:7897,http://127.0.0.1:{self.port}', result.stdout)
                 self.assertIn('MANUAL=http://new:7890,UNSET=<>', result.stdout)
                 self.assertIn('OFF=http://manual:7897,http://new:7890,UNSET=<>', result.stdout)
-                self.assertIn('REON=http://127.0.0.1:19876', result.stdout)
+                self.assertIn(f'REON=http://127.0.0.1:{self.port}', result.stdout)
                 self.assertIn('REOFF=http://new:7890', result.stdout)
 
     def test_manual_pause_and_explicit_retake(self):
@@ -296,7 +445,7 @@ domino shell off
 printf 'BASELINE=%s\\n' "$http_proxy"
 ''')
                 self.assertIn('PAUSE=http://manual:444,manual', result.stdout)
-                self.assertIn('RETAKE=http://127.0.0.1:19876,auto', result.stdout)
+                self.assertIn(f'RETAKE=http://127.0.0.1:{self.port},auto', result.stdout)
                 self.assertIn('BASELINE=http://manual:444', result.stdout)
 
     def test_wrapper_preserves_output_status_and_json(self):
@@ -349,7 +498,7 @@ printf 'REMOTE=%s\\n' "$http_proxy"
 printf 'START=%s\\n' "$http_proxy"
 command -v domino
 ''', interactive=False)
-                self.assertIn('START=http://127.0.0.1:19876', result.stdout)
+                self.assertIn(f'START=http://127.0.0.1:{self.port}', result.stdout)
                 self.assertIn(str(self.bin / 'domino'), result.stdout)
 
     def test_readonly_partial_not_fatal(self):
@@ -364,7 +513,7 @@ printf 'READONLY=%s,OTHER=%s\\n' "$http_proxy" "$https_proxy"
 domino shell off
 printf 'OFF=%s\\n' "$http_proxy"
 ''')
-                self.assertIn('READONLY=http://readonly:7897,OTHER=http://127.0.0.1:19876', result.stdout)
+                self.assertIn(f'READONLY=http://readonly:7897,OTHER=http://127.0.0.1:{self.port}', result.stdout)
                 self.assertIn('OFF=http://readonly:7897', result.stdout)
                 self.assertIn('readonly proxy parameters skipped', result.stderr)
 
@@ -471,7 +620,7 @@ false
 _domino_shell_prompt
 printf 'RC=%s,PROXY=%s\\n' "$?" "$http_proxy"
 ''')
-                self.assertIn('RC=1,PROXY=http://127.0.0.1:19876', result.stdout)
+                self.assertIn(f'RC=1,PROXY=http://127.0.0.1:{self.port}', result.stdout)
 
     def test_explicit_localhost_and_machine_output(self):
         for name in ('bash', 'zsh'):
@@ -484,7 +633,7 @@ domino localhost shell on
 printf 'LOCAL=%s\\n' "$http_proxy"
 domino shell status --json
 ''')
-                self.assertIn('LOCAL=http://127.0.0.1:19876', result.stdout)
+                self.assertIn(f'LOCAL=http://127.0.0.1:{self.port}', result.stdout)
                 self.assertNotIn('Current shell:', result.stdout)
 
     def test_local_aliases_force_explicit_takeover_like_cli(self):
@@ -500,7 +649,7 @@ printf 'LOCAL=%s\\n' "$http_proxy"
 domino {shlex.quote(target)} shell off
 printf 'BASELINE=%s\\n' "$http_proxy"
 ''')
-                    self.assertIn('LOCAL=http://127.0.0.1:19876', result.stdout)
+                    self.assertIn(f'LOCAL=http://127.0.0.1:{self.port}', result.stdout)
                     self.assertIn('BASELINE=http://manual:7897', result.stdout)
 
     def test_failed_sync_never_reports_a_stale_managed_summary(self):
@@ -515,7 +664,7 @@ printf 'KEPT=%s\\n' "$http_proxy"
 ''')
                 self.assertIn('当前终端', result.stdout)
                 self.assertIn('无法确认', result.stdout)
-                self.assertIn('KEPT=http://127.0.0.1:19876', result.stdout)
+                self.assertIn(f'KEPT=http://127.0.0.1:{self.port}', result.stdout)
                 self.assertNotIn('Domino 已接管终端代理', result.stdout)
 
     def test_unexporting_owned_parameter_is_a_manual_override(self):
@@ -531,7 +680,7 @@ domino shell off
 printf 'KEPT=%s\\n' "$http_proxy"
 {shlex.quote(sys.executable)} -I -c 'import os; print("EXPORTED=" + str("http_proxy" in os.environ))'
 ''')
-                self.assertIn('KEPT=http://127.0.0.1:19876', result.stdout)
+                self.assertIn(f'KEPT=http://127.0.0.1:{self.port}', result.stdout)
                 self.assertIn('EXPORTED=False', result.stdout)
 
     def test_nonstandard_parameter_attributes_are_skipped(self):
@@ -545,7 +694,7 @@ printf 'KEPT=%s\\n' "$http_proxy"
 domino shell on
 printf 'INTEGER=%s,OTHER=%s\\n' "$http_proxy" "$https_proxy"
 ''')
-                self.assertIn('INTEGER=7,OTHER=http://127.0.0.1:19876', result.stdout)
+                self.assertIn(f'INTEGER=7,OTHER=http://127.0.0.1:{self.port}', result.stdout)
 
     def test_legacy_only_matching_values_removed_with_warning(self):
         self.loader.write_text(shell.integration(self.app, sys.executable, legacy_port=17897))
