@@ -47,6 +47,11 @@ def command_request(args):
             return 'configs.'+{'use':'switch','set_url':'set-url','import_current':'snapshot'}.get(action,action),parameters
         return 'configs.list',{}
     if command=='shell': return 'shell.'+(args.set or 'status'),{}
+    if command=='tun':
+        parameters={key:getattr(args,key) for key in ['stack','exclude'] if getattr(args,key) is not None}
+        if args.tun_action=='status' and parameters:
+            raise DomainError(_t('TUN 的协议栈和排除地址需与 tun on/off 配合使用。'),code='INVALID_ARGUMENT',exit_code=2)
+        return 'tun.'+args.tun_action,parameters
     if command=='proxy': return 'proxy.'+(args.set or 'status'),({'service':args.service} if args.service else {})
     if command=='connections':
         return ('connections.close',{'id':args.close}) if args.close else ('connections.clear',{}) if args.all else ('connections.list',{})

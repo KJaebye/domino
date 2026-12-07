@@ -92,6 +92,17 @@ class AgentProcessTests(unittest.TestCase):
         self.assertEqual(process.returncode, 2, result)
         self.assertEqual(result['error']['code'], 'INVALID_ARGUMENT')
 
+    def test_tun_status_is_read_only_without_installation_and_invalid_options_fail(self):
+        process,result=self.run_agent(['tun','status'])
+        self.assertEqual(process.returncode,0,result)
+        self.assertEqual(result['operation'],'tun.status')
+        self.assertFalse(result['data']['enabled'])
+        self.assertFalse(result['changed'])
+        self.assertEqual(list(self.home.iterdir()),[])
+        process,result=self.run_agent(['tun','status','--stack','mixed'])
+        self.assertEqual(process.returncode,2,result)
+        self.assertEqual(result['error']['code'],'INVALID_ARGUMENT')
+
     def test_shell_policy_machine_dry_run_revisions_replay_and_noop(self):
         app = self.home / '.local/share/domino'
         (app / 'data').mkdir(parents=True)

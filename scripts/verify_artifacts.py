@@ -62,6 +62,7 @@ def verify(release):
             assert 'Domino' in run([]);assert 'usage:' in run(['-h'])
             assert 'upgrade' in run(['upgrade','-h'])
             assert 'Automatic upgrades' in run(['upgrade','auto','status'])
+            assert json.loads(run(['tun','status','--json']))['enabled'] is False
             assert json.loads(run(['shell','status','--json']))['policy_only']
             assert json.loads(run(['--output','json','capabilities']))['data']['application_version']==version
             assert not list(home.iterdir()),'read-only smoke modified HOME'

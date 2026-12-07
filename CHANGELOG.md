@@ -4,6 +4,8 @@
 
 ## 1.3.2 — 2026-12-07（开发中，未发布）
 
+- 增加 macOS/Linux 可选 TUN 接入：`tun on/off/status`、UI `/tun`、SSH 与 Agent `tun.*`，保留规则、节点选择和终端/系统代理偏好；Linux 按服务授予网络能力，macOS 使用受管理的 root 原生服务。启停后读回网卡/路由，失败恢复配置与服务；关闭后撤销专用权限。TUN 默认关闭，导入/部署不自动启用。
+
 - 不带参数启动时联网检查 Domino 正式最新版，有新版显示下载地址与升级提示；默认不安装。新增 `upgrade check`、`upgrade`、`upgrade auto on/off/status`，通过原 APT/Homebrew/pip 虚拟环境升级并读回版本；保留 `update NAME` 的订阅更新语义，不重启服务。
 
 - 终端首页和交互工作台使用更厚的块状描边字形，保留 Domino 青绿色；随终端宽高选择并排、上下或紧凑布局。README 动图继续使用原像素字形。

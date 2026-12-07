@@ -44,7 +44,7 @@ RELEASE_API = 'https://api.github.com/repos/MetaCubeX/mihomo/releases/latest'
 REMOTE_SCRIPT = Path(__file__).with_name('install_domino.py')
 CLI_MODULES = ('domino_translations.py','domino_i18n.py','domino_cli.py','install_domino.py','domino_macos.py','domino_linux.py','domino_tui.py',
                'domino_subscriptions.py','domino_install.py','domino_model.py',
-               'domino_store.py','domino_service.py','domino_resources.py','domino_logs.py','domino_agent.py','domino_agent_backend.py','domino_shell.py','domino_sources.py','domino_completion.py','domino_uninstall.py','domino_client_sources.py','domino_cli_sync.py','domino_doctor.py','domino_macos_app.py','domino_macos_app_build.py','domino_upgrade.py')
+               'domino_store.py','domino_service.py','domino_resources.py','domino_logs.py','domino_agent.py','domino_agent_backend.py','domino_shell.py','domino_sources.py','domino_completion.py','domino_uninstall.py','domino_client_sources.py','domino_cli_sync.py','domino_doctor.py','domino_macos_app.py','domino_macos_app_build.py','domino_upgrade.py','domino_tun.py','domino_tun_macos.py')
 DEFAULT_CLASH = Path.home() / 'Library/Application Support/io.github.clash-verge-rev.clash-verge-rev'
 DEFAULT_SOCKET = Path('/tmp/verge/verge-mihomo.sock')
 
@@ -1333,8 +1333,8 @@ class SSH:
                 *self.options, self.target, command]
 
     def action_argv(self, action, *options, tty=False):
-        names=['domino_translations','domino_i18n','domino_model','domino_shell']
-        if action in ['start', 'stop', 'restart', 'status', 'logs', 'overview', 'uninstall', 'doctor']:
+        names=['domino_translations','domino_i18n','domino_model','domino_shell','domino_tun','domino_tun_macos','domino_sources']
+        if action in ['start', 'stop', 'restart', 'status', 'logs', 'overview', 'uninstall', 'doctor', 'tun']:
             names += ['domino_macos', 'domino_linux']
         if action == 'doctor': names += ['domino_doctor']
         if action == 'uninstall': names += ['domino_uninstall']
@@ -1815,6 +1815,12 @@ def build_parser(*, advanced_delay_help=False, installing=False, machine_mode=Fa
         p.add_argument('--set', choices=['on', 'off'], help=argparse.SUPPRESS)
         p.add_argument('--service', help=_t('macOS 网络服务名称，默认使用当前出站网络服务'))
         p.add_argument('--json', action='store_true')
+    p = sub.add_parser('tun', parents=[target_options(optional=True, include_target=False)],
+                       help=_t('管理 TUN 接入，保留规则分流模式'))
+    p.add_argument('tun_action', nargs='?', default='status', choices=['on', 'off', 'status'])
+    p.add_argument('--stack', choices=['system', 'gvisor', 'mixed'])
+    p.add_argument('--exclude', action='append', metavar='CIDR', help=_t('替换 TUN 排除网段，可重复指定；回环和链路本地始终排除'))
+    p.add_argument('--json', action='store_true')
     p = sub.add_parser('shell', help=_t('终端代理管理'),
                        description=_t('通过代理环境变量让终端（Terminal）中的程序使用 Domino；on 开启、off 恢复原变量、status 查看端口和环境变量。'),
                        epilog=_t('已接入终端返回命令行后同步。接入方法：. "$HOME/.config/domino/proxy.env"'))
@@ -1860,7 +1866,7 @@ def build_parser(*, advanced_delay_help=False, installing=False, machine_mode=Fa
     sub._choices_actions = [a for a in sub._choices_actions if a.dest not in ['configs', 'proxy']]
     for command in ['catch', 'scan', 'export', 'init']:
         target_options(parent=sub.choices[command], include_target=False)
-    detailed_commands={'catch','deploy','status','scan','nodes','select','mode','log','test','configs','proxy','shell','init','start','stop','restart',
+    detailed_commands={'catch','deploy','status','scan','nodes','select','mode','log','test','configs','proxy','shell','tun','init','start','stop','restart',
                        'rules','providers',*CONFIG_COMMANDS}
     def detail_option(child):
         if '--verbose' not in child._option_string_actions:
@@ -2414,6 +2420,10 @@ def management_options(args):
         if args.verbose: options += ['--verbose']
     if args.command=='scan':
         if args.source: options+=['--source',args.source]
+    if args.command == 'tun':
+        if args.tun_action != 'status': options += ['--set', args.tun_action]
+        if args.stack is not None: options += ['--stack', args.stack]
+        for address in args.exclude or []: options += ['--exclude', address]
     if args.command == 'configs':
         if args.batch and (args.add or args.set_url) and args.url is None:
             raise ToolError(_t('非交互模式添加订阅或修改地址时需要 --url。'))
@@ -2471,6 +2481,7 @@ def management_options(args):
     if args.command == 'uninstall':
         options += [flag for flag, enabled in [('--yes', args.yes), ('--dry-run', args.dry_run)] if enabled]
     privileged = (args.command in ['start', 'stop', 'restart', 'logs', 'rollback', 'proxy', 'uninstall'] or
+                  (args.command == 'tun' and args.tun_action != 'status') or
                   (args.command == 'configs' and (args.add or args.set_url) and args.url is None))
     if privileged and args.batch and args.command != 'configs':
         options += ['--non-interactive']
@@ -2855,7 +2866,7 @@ def _dispatch(args, *, installing=False):
                 print(_t('离线安装包已导出：') + str(output))
             return 0
         management = ['status', 'nodes', 'select', 'start', 'stop', 'restart', 'logs', 'rollback', 'uninstall', 'doctor',
-                      'mode', 'log', 'test', 'connections', 'traffic', 'rules', 'providers', 'configs', 'proxy', 'shell', 'ui', 'env', 'scan']
+                      'mode', 'log', 'test', 'connections', 'traffic', 'rules', 'providers', 'configs', 'proxy', 'shell', 'tun', 'ui', 'env', 'scan']
         if args.command in management and is_local_target(args.target):
             if args.user or args.ssh_port or args.identity:
                 raise ToolError(_t('localhost 直接管理当前用户的本机，不能附加 SSH 参数；需切换用户时请使用 USER@localhost 通过 SSH 管理。'))

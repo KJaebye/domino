@@ -10,6 +10,7 @@
 | 后台服务 | 当前用户 LaunchAgent | systemd | systemd |
 | start / stop 系统代理联动 | 当前网络服务 | 当前用户 GNOME 会话 | 明确显示无桌面系统代理 |
 | shell on / off / status | Bash / Zsh | Bash / Zsh | Bash / Zsh |
+| 可选 TUN | root 原生 LaunchDaemon；真机待验收 | 用户服务 + 网络能力；已做隔离内核验证 | 同 Desktop，无需 GNOME |
 | SSH 远程管理已有 Domino | 支持 | 支持 | 支持 |
 | 作为一键 SSH 部署目标 | 尚未开放 | 支持 | 支持 |
 | 从当前电脑部署下一台 Linux | 支持 | 支持 | 支持 |
@@ -47,7 +48,7 @@ domino catch --source '/path/to/v2rayN/guiConfigs/guiNDB.db'
 
 ### 系统依赖
 
-macOS 需要 Python 3.9+（含 pip 和 venv）、curl；跨设备部署还需要 OpenSSH 客户端。使用普通登录用户运行安装脚本，LaunchAgent 不需要 sudo。可通过 python.org 或自己的包管理器安装 Python。
+macOS 需要 Python 3.9+（含 pip 和 venv）、curl；跨设备部署还需要 OpenSSH 客户端。使用普通登录用户运行安装脚本，默认 LaunchAgent 不需要 sudo；显式开启 TUN 时需要管理员授权安装受管理的原生 LaunchDaemon。可通过 python.org 或自己的包管理器安装 Python。
 
 Ubuntu 22.04 / 24.04 / 26.04 的基础依赖：
 

@@ -32,6 +32,28 @@ domino upgrade auto status # 查看自动升级偏好
 
 自动升级默认关闭，偏好保存在权限受限的 `~/.config/domino/upgrade.json`；它在运行不带参数的 `domino` 时触发，不安装定时任务。APT 自动升级使用非交互 sudo，无可用权限时报告失败，需手动运行 `domino upgrade`；不会弹出后台密码询问。设置 `DOMINO_NO_UPDATE_CHECK=1` 可跳过首页自动检查与自动升级，显式 `domino upgrade check` 仍会联网查询。
 
+## TUN 接入
+
+TUN 与系统代理是流量接入方式；`rule/global/direct` 决定流量进入 Mihomo 后如何分流。Domino 默认关闭 TUN，显式开启后保留原规则、provider、配置名称、模式和有效的手动节点选择。切换或更新订阅继续保留本机 TUN 偏好，导出/部署包不自动替其他设备开启 TUN。
+
+```bash
+domino tun status           # 偏好、实际网卡和路由状态
+domino tun on               # 开启本机 TUN 接入
+domino tun off              # 关闭 TUN，撤销专用权限
+domino mode --set rule      # TUN 同样可以使用规则分流
+domino USER@IP tun on       # 管理已安装 Domino 的远端设备
+```
+
+UI 使用 `/tun` 选择开启、关闭或状态，也可输入 `/tun on/off/status`。开启/关闭时，正在运行的内核会短暂重启，并恢复仍有效的节点选择；如果服务已停止，只保存偏好和准备/清理专用权限，不自动启动。之后 `domino start` 按偏好启动 TUN，`domino stop` 停止内核并核验 TUN 网卡、路由与策略规则已经撤销；停止不关闭持久化的 TUN 偏好。系统代理和 `shell` 开关继续独立管理，开启 TUN 不自动清空它们。
+
+默认排除回环、链路本地、`10/8`、`172.16/12`、`192.168/16` 和 `fc00::/7`。排除流量直接遵循系统/VPN 路由，不进入 Mihomo 的规则。可用重复的 `--exclude CIDR` **替换私网排除列表**；回环和链路本地始终排除。例如 `domino tun on --exclude 10.20.0.0/16 --exclude 192.168.0.0/16`。`--stack system/gvisor/mixed` 选择协议栈，默认 mixed。IPv6 接管遵循当前配置的 `ipv6` 设置：开启时配置 IPv6 TUN 地址；未开启时仅接管 IPv4。
+
+DNS 使用 `dns-mode: disabled`，不改写系统 DNS 设置；启用/启动时读取系统的非回环 DNS 上游，避免内部解析递归到本机 stub。继续读取系统 hosts，使用内部 DNS 劫持及 HTTP/TLS/QUIC 嗅探辅助规则匹配。网络或 VPN 的 DNS 发生变化后，运行 `domino restart` 刷新上游。需要内核能读回 `tun.dns-mode=disabled`；不兼容内核会报告失败并尝试恢复，本轮独立内核验证使用 Mihomo v1.19.34。
+
+Linux 需要 systemd、`ip` 与 `/dev/net/tun`；首次开启需 sudo。Domino 只添加受管理的服务 drop-in，授予 `CAP_NET_ADMIN`/`CAP_NET_RAW`，内核仍以原用户运行；关闭时移除该 drop-in。macOS 首次开启需 sudo，并需要完整的已签名 Domino 原生应用：将原生启动器和内核复制到 root 所有、不可由普通用户写入的专用目录，使用按用户区分的 LaunchDaemon，暂停原 LaunchAgent；关闭后删除专用服务并恢复用户 LaunchAgent。特权服务不执行用户可写的 Python 脚本。`--batch` 禁止密码询问，需要预先具备权限。
+
+TUN 偏好保存在运行目录的 `tun-policy.json`，变更前备份配置。配置校验、网卡/路由读回或节点恢复失败时尝试恢复旧配置和服务；恢复不完整会保留备份并明确报告。重新安装或回滚运行环境前应先 `domino tun off`；卸载会清理已确认属于 Domino 的 TUN 服务和权限。TUN 就绪仅表示配置、网卡和路由已读回，不表示所有目的站点均可访问。macOS 真机与公司 VPN 共存仍需独立验收。
+
 ## Tab 补全
 
 默认接入 macOS 的 Zsh 和 Ubuntu 的 Bash，不安装额外 shell，不修改登录 shell。两种补全脚本均保留，主动使用其他 shell 时可自行加载。例如输入 `domino sh` 后按 Tab 补成 `shell`，`domino shell ` 后按 Tab 查看 `on/off/status`；`domino test `、`domino switch ` 可补本机配置名，`domino select ` 可补节点和策略组。补全会处理名称中的空格和方括号。
@@ -386,7 +408,7 @@ export DOMINO_SHELL_MODE=manual  # 也可只暂停当前 shell 的同步
 
 两个 `env` 命令均设置 `DOMINO_SHELL_MODE=manual`，不修改持久化策略；`--unset` 是清除而不是基线恢复。需要保留/恢复原代理时使用 `shell on/off`。旧环境没有可信的开启前基线，迁移只对精确匹配已识别旧模板的变量值清理或接管，并警告无法恢复未知原值，不据端口相同就清除自定义变量。自定义 `proxy.env` 的原文保存在 `~/.local/share/domino/shell-env.previous`；shell 文件受管理区块之外的用户代码保留。
 
-配置状态不等于连通性，使用 `domino status` 验证实际 HTTPS 出网。已经运行的 IDE、VS Code Server 和其他程序保留原环境；修改父 shell 不会更新它们，必要时保存工作并彻底退出对应父进程后重启。仅再次运行 `code .` 可能复用原进程。macOS 用户服务在退出当前用户后停止；这里不启用需要特权的 TUN，也不接管 DNS 或系统默认路由。
+配置状态不等于连通性，使用 `domino status` 验证代理端口的实际 HTTPS 出网。已经运行的 IDE、VS Code Server 和其他程序保留原环境；修改父 shell 不会更新它们，必要时保存工作并彻底退出对应父进程后重启。仅再次运行 `code .` 可能复用原进程。普通 macOS 用户服务在退出当前用户后停止；显式启用 TUN 时改用特权 LaunchDaemon，接管范围见上文 TUN 接入。
 ## 使用边界：相邻两台电脑，独立部署
 
 每次操作只处理当前电脑和指定目标，不维护整条链路或拓扑。部署后目标电脑直接连接配置中的代理节点，使用自己的独立服务、控制密钥和本地配置。源电脑可以关机；目标电脑的代理和本地管理命令仍可使用。
@@ -867,7 +889,7 @@ HTTP/file providers 会连同缓存资源迁移，并改为目标上的相对路
 | shell 加载区块 | macOS：`~/.zshrc`；Ubuntu / Linux：`~/.bashrc`；不修改 Bash 登录文件 |
 | Linux VS Code 环境入口 | `~/.vscode-server/server-env-setup` |
 
-服务名和目录名统一使用 `domino`。服务以 SSH 用户身份运行，只监听目标回环地址；不开放 LAN 代理，不启用 TUN，不修改系统 DNS/默认路由。新增环境排除 localhost 和常见私网范围；已运行的进程需要自行重启才会继承环境。
+服务名和目录名统一使用 `domino`。默认服务以 SSH 用户身份运行，只监听目标回环地址；不开放 LAN 代理，默认不开 TUN、不修改系统 DNS/默认路由。TUN 需要在目标机显式开启，其权限、排除地址与路由恢复见上文。新增环境排除 localhost 和常见私网范围；已运行的进程需要自行重启才会继承环境。
 
 ### 已有设备升级命名
 

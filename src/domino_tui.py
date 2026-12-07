@@ -30,6 +30,7 @@ COMMANDS = [
     ('/refresh', '立即刷新状态和流量'),
     ('/logs', '最近的内核日志'), ('/log', '查看或设置日志级别'),
     ('/shell', '终端代理：开启 / 关闭 / 状态'), ('/start', '开启 Domino，接通系统代理'),
+    ('/tun', 'TUN 接入：开启 / 关闭 / 状态'),
     ('/stop', '关闭 Domino，恢复系统代理'), ('/restart', '重启并重新接通系统代理'),
     ('/uninstall', '预览或卸载运行环境，清理配置与终端接入'),
     ('/help', '命令与快捷键'), ('/clear', '清空本次操作记录'), ('/exit', '退出界面，也可输入 exit 或按 Ctrl+D'),
@@ -169,6 +170,8 @@ def format_bytes(value, rate=False):
 def traffic_notice(snapshot):
     number = snapshot.get('proxy_port')
     scope = f'Domino :{number}' if number else 'Domino'
+    if snapshot.get('tun', {}).get('interface_present'):
+        return _t('仅统计 {0} 的 TUN 与代理端口流量', scope)
     routing = snapshot.get('system_proxy', {})
     state = routing.get('routing')
     if state == 'other':
@@ -452,6 +455,8 @@ class Workspace:
         if data.get('mode'):
             mode = {'rule':_t('规则'),'global':_t('全局'),'direct':_t('直连')}.get(data['mode'],'?')
             metadata += [('class:muted','  ·  '+mode)]
+        if data.get('tun', {}).get('enabled'):
+            metadata += [('class:brand', '  ·  TUN')]
         if not data: status,style=_t('连接中…'),'pending'
         elif not data.get('installed'): status,style=_t('未初始化'),'pending'
         elif not data.get('active',data.get('reachable')): status,style=_t('服务已停止'),'error'
@@ -1087,6 +1092,12 @@ class Workspace:
                 elif args == ['status']: self.queue(_t('终端代理策略'),'shell','status')
                 elif len(args)==1 and args[0] in ['on','off']: self.queue(_t('终端代理策略'),'shell',args[0])
                 else: raise ValueError(_t('用法：/shell status，/shell on，/shell off。'))
+            elif name == '/tun':
+                if not args:
+                    self.menu('TUN',[('on · TUN','/tun on'),('off · TUN','/tun off'),('status · TUN','/tun status')])
+                elif args == ['status']: self.queue('TUN','tun','status')
+                elif len(args)==1 and args[0] in ['on','off']: self.queue('TUN','tun',args[0],foreground=True)
+                else: raise ValueError(_t('用法：/tun，/tun on，/tun off，/tun status。'))
             elif name == '/proxy':
                 if not args: self.choices(_t('系统代理'),[('on',_t('开启 Domino 系统代理')),('off',_t('恢复此前的系统代理设置'))],'proxy')
                 elif (len(args)==1 or (len(args)==2 and args[0]=='--set')) and args[-1] in ['on','off']: self.queue(_t('系统代理'),'proxy',args[-1],foreground=True)
