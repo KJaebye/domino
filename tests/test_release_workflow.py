@@ -370,3 +370,63 @@ class ReleaseWorkflowTests(DistributionFixture):
         self.assertNotIn('secrets.', path.read_text())
         self.assertNotIn('id-token:', path.read_text())
         self.assertNotIn('pypa/gh-action-pypi-publish@', path.read_text())
+
+    def completed_report(self):
+        return release.summary(self.work, dict.fromkeys(
+            ('prepare', 'github', 'pypi', 'brew', 'apt'), 'success'), 'all', False)
+
+    def test_completed_release_reports_exact_source_and_public_release_url(self):
+        self.completed_report()
+        deployment = {'id': 42, 'sha': self.plan['source_sha'], 'environment': 'release'}
+        with patch.object(release, 'release_for_tag', return_value={'draft': False, 'prerelease': False}), \
+                patch.object(release, 'api', side_effect=[{'sha': self.plan['source_sha']}, [], deployment, {}]) as remote:
+            report = release.record_deployment(self.work)
+        created = remote.call_args_list[2].kwargs['data']
+        self.assertEqual(created['ref'], self.plan['source_sha'])
+        self.assertFalse(created['auto_merge'])
+        self.assertEqual(created['required_contexts'], [])
+        self.assertEqual(created['payload']['version'], self.requested)
+        status = remote.call_args_list[3].kwargs['data']
+        self.assertEqual(status['state'], 'success')
+        self.assertTrue(status['environment_url'].endswith('/releases/tag/v' + self.requested))
+        self.assertEqual(report['deployment']['id'], 42)
+
+    def test_dry_run_and_incomplete_release_cannot_write_deployment(self):
+        with patch.object(release, 'api') as remote, patch.object(release, 'release_for_tag') as published:
+            release.summary(self.work, {'prepare': 'success'}, 'all', True)
+            with self.assertRaisesRegex(ValueError, 'complete verified'):
+                release.record_deployment(self.work)
+            self.completed_report()
+            p = self.work / 'release-status.json'
+            report = json.loads(p.read_text()); report['jobs']['github'] = 'failure'
+            release.write_json(p, report)
+            with self.assertRaisesRegex(ValueError, 'complete verified'):
+                release.record_deployment(self.work)
+        remote.assert_not_called(); published.assert_not_called()
+
+    def test_deployment_retry_reuses_existing_identity_after_status_failure(self):
+        self.completed_report()
+        deployment = {'id': 42, 'sha': self.plan['source_sha'], 'environment': 'release',
+                      'payload': {'version': self.requested}}
+        with patch.object(release, 'release_for_tag', return_value={'draft': False, 'prerelease': False}), \
+                patch.object(release, 'api', side_effect=[{'sha': self.plan['source_sha']}, [deployment], RuntimeError('offline')]):
+            with self.assertRaises(RuntimeError):
+                release.record_deployment(self.work)
+        self.assertTrue(json.loads((self.work / 'release-status.json').read_text())['complete'])
+        with patch.object(release, 'release_for_tag', return_value={'draft': False, 'prerelease': False}), \
+                patch.object(release, 'api', side_effect=[{'sha': self.plan['source_sha']}, [deployment], {}]) as remote:
+            release.record_deployment(self.work)
+        self.assertEqual(len(remote.call_args_list), 3)
+        self.assertTrue(remote.call_args_list[-1].args[0].endswith('/42/statuses'))
+
+    def test_deployment_rejects_changed_tag_or_draft_before_writing(self):
+        self.completed_report()
+        with patch.object(release, 'release_for_tag', return_value={'draft': False, 'prerelease': False}), \
+                patch.object(release, 'api', return_value={'sha': 'b' * 40}) as remote:
+            with self.assertRaisesRegex(ValueError, 'tag differs'):
+                release.record_deployment(self.work)
+        self.assertEqual(len(remote.call_args_list), 1)
+        with patch.object(release, 'release_for_tag', return_value={'draft': True}), patch.object(release, 'api') as remote:
+            with self.assertRaisesRegex(ValueError, 'published stable'):
+                release.record_deployment(self.work)
+        remote.assert_not_called()

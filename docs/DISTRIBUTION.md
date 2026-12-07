@@ -264,3 +264,16 @@ CLI 包升级不等于内核升级，不重启服务、不改节点与系统代�
 项目仓库已公开；新增渠道仍需核验可匿名下载、版本固定的 runtime 地址，以及公开 tap 与签名 apt HTTPS 托管。三个渠道应交付同一源码版本，先构建并校验，再分别上传 wheel、runtime 与 deb / apt 索引；不要在发布步骤改包内容或把生产私钥交给构建脚本。
 
 源安装的 shell 加载器使用 `/usr/bin/env python3`，避免引用随后被删除的安装临时 venv。移除 pip 环境或升级 brew Python 后，运行文件中的纯 Python shell helper 仍可由系统可用的 Python 3.9+ 执行。
+
+
+## GitHub 部署状态
+
+本机全渠道发布和校验成功后，发布工具向 GitHub 的 `release` environment 写入绑定版本与源码 SHA 的成功 deployment，页面链接到正式 Release。历史失败保留，不将旧失败改为成功；单渠道补发、演练和失败发布不声明全渠道部署成功。
+
+状态回写与软件渠道分开记录。若渠道已全部成功但状态回写失败，`release-status.json` 保持真实的 `complete=true`，同时记录 `deployment.state=reporting_failed`。只重试状态回写，不重建或重发包：
+
+```bash
+.venv/bin/python scripts/release_channels.py record-deployment --work /实际发布工作目录
+```
+
+此命令只接受完整成功报告，重新核对正式 Release 和版本标签源码，复用同版本 deployment，使用本机已有 gh 登录。下载中心镜像同步及真实平台安装验收仍单独核对。
