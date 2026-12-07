@@ -8,6 +8,7 @@ import asyncio
 from dataclasses import dataclass, field
 import importlib
 import inspect
+from itertools import groupby
 import json
 from pathlib import Path
 import re
@@ -34,11 +35,35 @@ COMMANDS = [
     ('/help', '命令与快捷键'), ('/clear', '清空本次操作记录'), ('/exit', '退出界面，也可输入 exit 或按 Ctrl+D'),
 ]
 
-LOGO_LINES = (
+PIXEL_LOGO_LINES = (
     '█▀▄ █▀█ █▄ ▄█ █ █▄ █ █▀█',
     '█ █ █ █ █ ▀ █ █ █ ▀█ █ █',
     '▀▀  ▀▀▀ ▀   ▀ ▀ ▀  ▀ ▀▀▀',
 )
+
+LOGO_LINES = (
+    '██████╗   ██████╗  ███╗   ███╗ ██╗ ███╗   ██╗  ██████╗ ',
+    '██╔══██╗ ██╔═══██╗ ████╗ ████║ ██║ ████╗  ██║ ██╔═══██╗',
+    '██║  ██║ ██║   ██║ ██╔████╔██║ ██║ ██╔██╗ ██║ ██║   ██║',
+    '██║  ██║ ██║   ██║ ██║╚██╔╝██║ ██║ ██║╚██╗██║ ██║   ██║',
+    '██████╔╝ ╚██████╔╝ ██║ ╚═╝ ██║ ██║ ██║ ╚████║ ╚██████╔╝',
+    '╚═════╝   ╚═════╝  ╚═╝     ╚═╝ ╚═╝ ╚═╝  ╚═══╝  ╚═════╝ ',
+)
+LOGO_WIDTH = len(LOGO_LINES[0])
+
+
+def logo_layout(columns, rows=None):
+    """Leave room for status text and the interactive workspace on small terminals."""
+    if columns >= LOGO_WIDTH + 30 and (rows is None or rows >= 22):
+        return 'side'
+    if columns >= LOGO_WIDTH + 2 and (rows is None or rows >= 28):
+        return 'stack'
+    return 'compact'
+
+
+def logo_fragments(line):
+    return [('class:brand' if filled else 'class:brand.shadow', ''.join(chars))
+            for filled, chars in groupby(line, key=lambda char: char == '█')]
 
 
 def command_banner(data, version, *, columns=100, color=None):
@@ -52,6 +77,9 @@ def command_banner(data, version, *, columns=100, color=None):
         while value and human_width(value+'…')>width: value=value[:-1]
         return value+'…' if width else ''
     def style(value, code): return human_style(value,code,color=color)
+    def logo(line):
+        return ''.join(style(value,'1;36' if name=='class:brand' else '2;36')
+                       for name,value in logo_fragments(line))
     mode={'rule':_t('规则'),'global':_t('全局'),'direct':_t('直连')}.get(str(data.get('mode')),_t('模式未知'))
     metadata='localhost  ·  '+text(data.get('subscription') or (_t('未关联配置库') if data.get('installed') else _t('未初始化')))+'  ·  '+mode
     status=_t('未初始化') if not data.get('installed') else _t('接口在线 · 出网未检测') if data.get('reachable') else _t('接口离线')
@@ -70,11 +98,17 @@ def command_banner(data, version, *, columns=100, color=None):
         if index==2: return style(value[:1],tone)+style(value[1:],'2')
         return style(value,'2')
     columns=max(3,columns)
-    if columns<76:
+    layout=logo_layout(columns)
+    if layout=='compact':
         return '\n'.join('  '+render(index,columns-2) for index in range(len(rows)))
-    available=columns-6-human_width(LOGO_LINES[0])
-    return '\n'.join('  '+style(logo,'1;36')+'    '+render(index,available)
-                     for index,logo in enumerate(LOGO_LINES))
+    if layout=='stack':
+        return '\n'.join('  '+logo(line).rstrip() for line in LOGO_LINES)+'\n\n'+\
+            '\n'.join('  '+render(index,columns-2) for index in range(len(rows)))
+    available=columns-6-LOGO_WIDTH
+    offset=(len(LOGO_LINES)-len(rows))//2
+    return '\n'.join('  '+logo(line)+('    '+render(index-offset,available)
+                     if offset<=index<offset+len(rows) else '')
+                     for index,line in enumerate(LOGO_LINES))
 
 SGR = re.compile(r'\x1b\[[0-9;]*m')
 TERMINAL_ESCAPE = re.compile(r'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[@-_]')
@@ -393,7 +427,8 @@ class Workspace:
 
         self.app = Application(layout=Layout(root, focused_element=self.input), key_bindings=bindings,
             style=Style.from_dict({
-                'brand': '#58bda6 bold', 'title': 'bold', 'muted': '#8a8f98', 'info': '', 'command': '#78b4ed bold',
+                'brand': '#58bda6 bold', 'brand.shadow': '#397d70 nobold',
+                'title': 'bold', 'muted': '#8a8f98', 'info': '', 'command': '#78b4ed bold',
                 'success': '#67c5a4', 'error': '#ed8274', 'prompt': '#58bda6 bold',
                 'composer.border': '#68717d', 'selected': 'bg:#284b47 #f3fff9 bold',
                 'current': '#67c5a4', 'pending': '#d4b77c',
@@ -406,7 +441,8 @@ class Workspace:
 
     def header_height(self):
         size = self.app.output.get_size()
-        return 3 if size.columns >= 76 and size.rows >= 16 else 2
+        layout=logo_layout(size.columns,size.rows)
+        return len(LOGO_LINES) if layout=='side' else len(LOGO_LINES)+4 if layout=='stack' else 2
 
     def header(self):
         data = self.state.snapshot
@@ -435,13 +471,23 @@ class Workspace:
             if isinstance(data.get('groups'),list): counts += _t(' / {0} 组', len(data['groups']))
             status_line += [('class:muted',counts)]
         rows = [[('class:title','Domino'),('class:muted','  v'+self.version)],metadata,status_line]
-        from prompt_toolkit.utils import get_cwidth
-        available = self.app.output.get_size().columns - get_cwidth(LOGO_LINES[0]) - 8
+        columns=self.app.output.get_size().columns
         text = []
-        for index,(logo,row) in enumerate(zip(LOGO_LINES,rows)):
-            text += [('class:brand','  '+logo),('','    ')]
-            text += self.clip_header(row,available)
-            if index < 2: text += [('', '\n')]
+        if logo_layout(columns,self.app.output.get_size().rows)=='stack':
+            for line in LOGO_LINES:
+                text += [('', '  ')]+logo_fragments(line)+[('', '\n')]
+            text += [('', '\n')]
+            for index,row in enumerate(rows):
+                text += [('', '  ')]+self.clip_header(row,columns-2)
+                if index<len(rows)-1:text += [('', '\n')]
+            return text
+        available = columns-6-LOGO_WIDTH
+        offset=(len(LOGO_LINES)-len(rows))//2
+        for index,line in enumerate(LOGO_LINES):
+            text += [('', '  ')]+logo_fragments(line)
+            if offset<=index<offset+len(rows):
+                text += [('', '    ')]+self.clip_header(rows[index-offset],available)
+            if index<len(LOGO_LINES)-1:text += [('', '\n')]
         return text
 
     @staticmethod

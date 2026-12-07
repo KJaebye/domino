@@ -56,12 +56,12 @@ class OverviewBannerTests(unittest.TestCase):
     def test_banner_reuses_logo_sanitizes_names_and_fits_narrow_terminals(self):
         snapshot={'installed':True,'reachable':True,'subscription':'xlink\x1b[2J\n'+('机场'*60),
                   'mode':'rule','proxy_port':17897,'node_count':33,'group_count':11}
-        for columns in [12,36,75,76,100,140]:
+        for columns in [3,12,36,56,57,75,76,84,85,100,140]:
             text=ui.command_banner(snapshot,cli.VERSION,columns=columns,color=False)
             self.assertNotIn('\x1b',text)
-            self.assertEqual(len(text.splitlines()),3)
+            self.assertEqual(len(text.splitlines()),3 if columns<57 else 10 if columns<85 else 6)
             self.assertTrue(all(control.human_width(line)<=columns for line in text.splitlines()))
-            if columns>=76:self.assertIn(ui.LOGO_LINES[0],text)
+            if columns>=57:self.assertIn(ui.LOGO_LINES[0].rstrip(),text)
         text=ui.command_banner(dict(snapshot,subscription='xlink'),cli.VERSION,columns=140,color=True)
         self.assertIn('localhost',text);self.assertIn('xlink',text);self.assertIn('33 节点 / 11 组',text)
         self.assertIn('\x1b[32m●\x1b[0m',text)
