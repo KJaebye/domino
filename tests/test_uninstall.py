@@ -296,6 +296,9 @@ class UninstallRoutingTests(unittest.TestCase):
             home = Path(directory)
             env = {k:v for k,v in os.environ.items() if k != 'PYTHONPATH' and not k.startswith(('DOMINO_', '_DOMINO'))}
             env['HOME'] = str(home)
+            # Apple's system Python caches stdlib bytecode under HOME/Library.
+            # Keep this assertion scoped to writes made by the preview itself.
+            env['PYTHONDONTWRITEBYTECODE'] = '1'
             result = subprocess.run(self.remote_argv(ssh, '--dry-run', '--non-interactive'),
                 cwd=directory, env=env, capture_output=True, text=True, timeout=15)
             self.assertEqual(result.returncode, 0, result.stderr)
