@@ -572,6 +572,8 @@ def recommended_action(state):
     reachable = state.get('reachable', state.get('controller_reachable', state.get('active', False)))
     if not reachable:
         return 'domino start'
+    if (state.get('tun') or {}).get('ready'):
+        return 'domino status'
     routing = (state.get('system_proxy') or {}).get('routing')
     if routing in ('off', 'other', 'mixed', 'pac'):
         return 'domino start'
@@ -614,6 +616,8 @@ def installation_summary(app, home, *, system, shell_env, pending, health, backu
 
 
 def install(bundle):
+    from domino_tun import require_off
+    require_off(sys.modules[__name__])
     if os.getuid() == 0:
         raise InstallError(_t('请用普通 SSH 用户部署，脚本只为系统服务步骤调用 sudo。'))
     manifest = json.loads((bundle / 'manifest.json').read_text())
@@ -759,6 +763,8 @@ def select_backup(name=None):
 
 
 def rollback(name=None, non_interactive=False):
+    from domino_tun import require_off
+    require_off(sys.modules[__name__])
     if os.getuid() == 0:
         raise InstallError(_t('请使用部署时的普通 SSH 用户回滚。'))
     owned_installations()
@@ -1027,7 +1033,7 @@ def status_text(result, system_proxy=None, *, color=False, verbose=None):
         summary, tone = (_t('● 服务已运行 · 待添加订阅'), '33') if result.get('active') else (_t('● 服务已停止 · 待添加订阅'), '31')
     elif not result.get('active'):
         summary, tone = _t('● 服务已停止'), '31'
-    elif result.get('healthy') and system_proxy is not None and system_proxy.get('routing') not in ['domino','unsupported']:
+    elif result.get('healthy') and not result.get('tun', {}).get('ready') and system_proxy is not None and system_proxy.get('routing') not in ['domino','unsupported']:
         summary, tone = _t('● 服务运行中 · 系统代理未接通'), '33'
     elif result.get('healthy'):
         summary, tone = _t('● 代理出网正常'), '32'
@@ -1046,6 +1052,8 @@ def status_text(result, system_proxy=None, *, color=False, verbose=None):
         lines.append((label,value))
     startup = (_t('登录时自启') if result.get('autostart_scope') == 'user-login' else _t('开机自启')) if result.get('enabled') else _t('未启用自启动')
     row(_t('服务'), (_t('运行中') if result.get('active') else _t('已停止')) + '  ·  ' + startup)
+    if result.get('tun', {}).get('enabled'):
+        row('TUN', _t('网卡和路由已就绪') if result['tun'].get('interface_present') and result['tun'].get('route_count') else _t('未就绪或服务已停止'))
     if system_proxy is not None:
         routing = system_proxy.get('routing','unknown')
         ports = '/'.join(text(number) for number in system_proxy.get('ports',[]))
@@ -1091,7 +1099,7 @@ def status_text(result, system_proxy=None, *, color=False, verbose=None):
         lines += ['', _t('  下一步：domino status 执行出网检查。')]
     elif not result.get('healthy'):
         lines += ['',_t('  排查连接：domino logs；domino nodes')]
-    elif system_proxy is not None and system_proxy.get('routing') not in ['domino','unsupported']:
+    elif not result.get('tun', {}).get('ready') and system_proxy is not None and system_proxy.get('routing') not in ['domino','unsupported']:
         lines += ['',_t('  接通系统代理：domino start')]
     width=max([HUMAN_LABEL_WIDTH,*(human_width(line[0])+2 for line in lines if isinstance(line,tuple))])
     return '\n'.join([*(('  '+styled(line[0],'2')+' '*(width-human_width(line[0]))+line[1])
@@ -1104,6 +1112,10 @@ def collect_status(check_exit=True):
               'active': systemctl('is-active', service), 'enabled': systemctl('is-enabled', service), 'healthy': False,
               'controller_reachable':False,'exit_checked':False,'exit_checked_at':None, 'cli_build':cli_build_info()}
     if result['installed']:
+        import domino_tun
+        try: result['tun'] = domino_tun.status(sys.modules[__name__], render=False)
+        except (DomainError, OSError, ValueError, subprocess.SubprocessError):
+            result['tun'] = {'enabled': False, 'error': 'TUN_STATUS_UNAVAILABLE'}
         import domino_shell
         try:
             result['shell_proxy'] = domino_shell.status(app, HOME)
@@ -1121,6 +1133,10 @@ def collect_status(check_exit=True):
         if manifest.get('platform') == 'darwin':
             result['service'] = 'local.domino.mihomo'
             result['autostart_scope'] = 'user-login'
+            if result.get('tun', {}).get('enabled'):
+                from domino_tun_macos import label
+                result['service'] = label()
+                result['autostart_scope'] = 'system-boot'
             import domino_macos
             result['system_proxy'] = domino_macos.system_proxy_overview(result['proxy_port'])
         elif sys.platform == 'linux':
@@ -1336,6 +1352,9 @@ def select_node(group, node, *, render=True):
 
 
 def service_action(action, non_interactive=False, lines=100, follow=False):
+    import domino_tun
+    if domino_tun.service_action(sys.modules[__name__], action, batch=non_interactive, lines=lines, follow=follow):
+        return
     manifest = APP / 'manifest.json'
     if sys.platform == 'darwin' and (not manifest.exists() or json.loads(manifest.read_text()).get('platform') == 'darwin'):
         import domino_macos
@@ -2468,10 +2487,17 @@ def overview():
     config = json.loads(path.read_text())
     manifest_path = app / 'manifest.json'
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+    import domino_tun
+    try: result['tun'] = domino_tun.status(sys.modules[__name__], render=False)
+    except (DomainError, OSError, ValueError, subprocess.SubprocessError):
+        result['tun'] = {'error': 'TUN_STATUS_UNAVAILABLE'}
     result.update(mode=config.get('mode', 'rule'), proxy_port=config['mixed-port'], version=manifest.get('version'), subscription=subscription_name(app),
                   awaiting_subscription=subscription_pending(app, config))
     if manifest.get('platform') == 'darwin':
         result['service'] = 'local.domino.mihomo'
+        if result.get('tun', {}).get('enabled'):
+            from domino_tun_macos import label
+            result['service'] = label()
         import domino_macos
         result['system_proxy'] = domino_macos.system_proxy_overview(config['mixed-port'])
     elif sys.platform == 'linux':
@@ -2605,6 +2631,12 @@ def main(argv=None):
     p = sub.add_parser('shell')
     p.add_argument('--set', choices=['on', 'off'])
     p.add_argument('--json', action='store_true')
+    p = sub.add_parser('tun')
+    p.add_argument('--set', choices=['on', 'off'])
+    p.add_argument('--stack', choices=['system', 'gvisor', 'mixed'])
+    p.add_argument('--exclude', action='append')
+    p.add_argument('--json', action='store_true')
+    p.add_argument('--non-interactive', action='store_true')
     p = sub.add_parser('configs')
     subscription_arguments(p)
     for action in ['start', 'stop', 'restart', 'logs']:
@@ -2620,7 +2652,7 @@ def main(argv=None):
             child.add_argument('--verbose',action='store_true',help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     formatted = args.action in ['doctor','install','status','nodes','select','rollback','mode','log-level','delay','connections',
-                               'traffic','rules','providers','proxy','shell','configs','start','stop','restart','scan','uninstall']
+                               'traffic','rules','providers','proxy','shell','tun','configs','start','stop','restart','scan','uninstall']
     formatted=formatted or args.action=='logs' and not args.follow
     live_traffic = getattr(args,'dashboard',False) or getattr(args,'compact',False)
     with output_details(args.verbose),human_output(formatted and not getattr(args,'json',False) and not live_traffic,
@@ -2710,6 +2742,17 @@ def _run_command(args):
                     shell_proxy(args.set, args.json)
             else:
                 shell_proxy(as_json=args.json)
+        elif args.action == 'tun':
+            import domino_tun
+            if args.set:
+                with deployment_lock():
+                    result = domino_tun.set_enabled(sys.modules[__name__], args.set == 'on', stack=args.stack,
+                        exclude=args.exclude, batch=args.non_interactive, render=not args.json)
+            else:
+                if args.stack is not None or args.exclude is not None:
+                    raise InstallError(_t('TUN 的协议栈和排除地址需与 tun on/off 配合使用。'), code='INVALID_ARGUMENT', exit_code=2)
+                result = domino_tun.status(sys.modules[__name__], render=not args.json)
+            if args.json: show(result, True)
         elif args.action == 'env':
             shell_environment(args.unset)
         elif args.action == 'configs':

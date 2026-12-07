@@ -40,6 +40,16 @@ def read_logs(ctx,limit=100):
     redact=redactor(ctx)
     truncated=False
     if platform.system().lower()=='darwin':
+        import domino_tun
+        if domino_tun.read_policy(ctx.current_installation()[0])['enabled']:
+            from domino_tun_macos import paths
+            path=paths(ctx.HOME)[1]/'data/tun.log'
+            process=subprocess.run(['sudo','-n','tail','-n',str(limit),str(path)],capture_output=True,text=True,timeout=15)
+            if process.returncode:
+                raise DomainError(_t('无法读取服务日志，请检查当前用户的日志权限。'),code='LOG_ACCESS_DENIED',exit_code=4)
+            raw=process.stdout[-1048576:]
+            return {'lines':[{'message':redact(line)} for line in raw.splitlines()[-limit:]],'limit':limit,
+                    'truncated':len(process.stdout)>1048576}
         path=ctx.HOME/'Library/Logs/domino/mihomo.log'
         if not path.exists(): return {'lines':[],'limit':limit,'truncated':False}
         with path.open('rb') as handle:

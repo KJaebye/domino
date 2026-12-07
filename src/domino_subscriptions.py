@@ -776,6 +776,8 @@ class Manager:
         candidate = self.ctx.compose_custom_rules(candidate)
         from domino_sources import independent_dns
         candidate['dns'] = independent_dns(candidate)
+        from domino_tun import apply_preferences
+        candidate = apply_preferences(self.app, candidate, current=current)
         for key in ['mixed-port', 'external-controller', 'secret']:
             candidate[key] = current[key]
         candidate['mode'] = runtime.get('mode', current.get('mode', 'rule'))
@@ -826,6 +828,9 @@ class Manager:
             pending.unlink()
             live_dirty = True
             self.ctx.api_json('/configs?force=true', {'path': str(self.data / 'config.json')}, method='PUT', timeout=45)
+            if candidate.get('tun', {}).get('enable'):
+                from domino_tun import verify
+                verify(self.ctx, True)
             fallback = ([g['name'] for g in candidate.get('proxy-groups', [])] +
                         [n['name'] for n in candidate.get('proxies', [])]) if candidate['mode'] == 'global' else ()
             self.restore_selections(selections, fallback)

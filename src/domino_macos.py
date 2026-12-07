@@ -37,6 +37,10 @@ def launch(*arguments, check=True):
 
 
 def state(home):
+    from domino_tun import read_policy
+    if read_policy(home / '.local/share/domino')['enabled']:
+        from domino_tun_macos import state as privileged_state
+        return privileged_state(home)
     plist, _ = paths(home)
     result = launch('print', domain() + '/' + LABEL, check=False)
     active = result.returncode == 0 and 'state = running' in result.stdout
@@ -160,11 +164,15 @@ def configure_environment(ctx, *, legacy_port=None):
 
 
 def install(ctx, bundle):
+    from domino_tun import require_off
+    require_off(ctx)
     from domino_macos_app_build import install as apply
     return apply(ctx, bundle)
 
 
 def setup_network_app(ctx):
+    from domino_tun import require_off
+    require_off(ctx)
     from domino_macos_app_build import setup_network_app as setup
     return setup(ctx)
 
@@ -220,6 +228,8 @@ def service_action(ctx, action, lines=100, follow=False, *, batch=False):
 
 
 def rollback(ctx, name=None):
+    from domino_tun import require_off
+    require_off(ctx)
     backup = ctx.select_backup(name)
     safety = snapshot(ctx, 'rollback-safety')
     try:

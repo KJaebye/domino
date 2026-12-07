@@ -84,6 +84,11 @@ OPERATIONS.update({
     'mode.set':spec('Persist proxy mode',obj({'value':{'type':'string','enum':['rule','global','direct']}},['value']),write=True),
     'log-level.set':spec('Persist log level',obj({'value':{'type':'string','enum':['debug','info','warning','error','silent']}},['value']),write=True),
     'shell.status':spec('Read terminal proxy policy (not parent-shell environment)',installed=False),
+    'tun.status':spec('Read TUN policy and observed interface/routes',installed=False),
+    'tun.on':spec('Enable TUN without changing rules or desktop/terminal proxy preferences',
+        obj({'stack':{'type':'string','enum':['system','gvisor','mixed']},'exclude':{'type':'array','items':STRING}}),write=True),
+    'tun.off':spec('Disable TUN and revoke owned network privileges',
+        obj({'stack':{'type':'string','enum':['system','gvisor','mixed']},'exclude':{'type':'array','items':STRING}}),write=True),
     'shell.on':spec('Enable terminal proxy policy',write=True),
     'shell.off':spec('Disable terminal proxy policy',write=True),
     'proxy.on':spec('Enable the supported desktop system proxy with a backup',obj({'service':STRING}),write=True),
@@ -143,6 +148,7 @@ RESULT_SCHEMAS={
     'connections.list':obj({'uploadTotal':{'type':['number','null']},'downloadTotal':{'type':['number','null']},'connections':{'type':'array','items':obj({'id':NULL_STRING,'host':NULL_STRING,'port':{'type':['string','integer','null']},'network':NULL_STRING,'process':NULL_STRING,'rule':NULL_STRING,'chains':STRINGS,'upload':NUMBER,'download':NUMBER},extra=True)}},extra=True),
     'nodes.select':obj({'group':STRING,'node':STRING,'changed':BOOLEAN},['group','node','changed']),
     'shell.status':obj({'enabled':BOOLEAN,'policy_only':BOOLEAN,'current_shell_applied':BOOLEAN},['enabled','policy_only','current_shell_applied'],extra=True),
+    'tun.status':obj({'enabled':BOOLEAN,'device':STRING,'interface_present':BOOLEAN,'route_count':INTEGER},['enabled','device','interface_present','route_count'],extra=True),
     'proxy.status':obj({'service':STRING,'proxies':OBJECT,'restore_available':BOOLEAN},extra=True),
     'connections.close':obj({'closed':STRING},extra=True),'connections.clear':obj({'closed':STRING},extra=True),
     'operations.get':obj({'schema_version':INTEGER,'operation_id':ID,'operation':STRING,'target':STRING,
@@ -157,6 +163,7 @@ for name in OPERATIONS:
     if name.startswith('rules.') and name!='rules.list': RESULT_SCHEMAS[name]=obj({'changed':BOOLEAN,'rule':STRING,'action':STRING,'backup':STRING,'mode':STRING,'message':STRING},['changed','rule'],extra=True)
     if name.startswith('service.'): RESULT_SCHEMAS[name]=STATUS
     if name in ['shell.on','shell.off']: RESULT_SCHEMAS[name]=RESULT_SCHEMAS['shell.status']
+    if name in ['tun.on','tun.off']: RESULT_SCHEMAS[name]=RESULT_SCHEMAS['tun.status']
     if name in ['proxy.on','proxy.off']: RESULT_SCHEMAS[name]=RESULT_SCHEMAS['proxy.status']
     if name in RESULT_SCHEMAS: OPERATIONS[name]['result']=RESULT_SCHEMAS[name]
 
@@ -203,7 +210,7 @@ class Application:
     def revision(self):
         app,_=self.ctx.current_installation()
         digest=hashlib.sha256()
-        for path in [app/'shell-policy.json',app/'data/config.json',app/'data/subscription.json',
+        for path in [app/'shell-policy.json',app/'tun-policy.json',app/'data/config.json',app/'data/subscription.json',
                      app/'data/source/metadata.json',app/'data/source/config.json',
                      self.ctx.HOME/'.config/domino/subscriptions/index.json',
                      self.ctx.HOME/'.config/domino/rules.json',self.ctx.HOME/'.config/domino/system-proxy.json',
@@ -266,6 +273,9 @@ class Application:
         return result
 
     def read(self, operation, arguments):
+        if operation=='tun.status':
+            import domino_tun
+            return domino_tun.status(self.ctx, render=False)
         ctx=self.ctx
         if operation in ['operations.get','operations.list']:
             from domino_store import OperationStore
@@ -367,6 +377,14 @@ class Application:
         if operation=='service.rollback':
             backup=self.ctx.select_backup(arguments.get('backup'))
             return dict(result,backup=backup.name,would_change=True,changes=['owned service','configuration','environment files'])
+        if operation in ['tun.on','tun.off']:
+            import domino_tun
+            domino_tun.require_supported(self.ctx)
+            before=domino_tun.read_policy(self.ctx.current_installation()[0])
+            after=dict(before, enabled=operation=='tun.on')
+            if 'stack' in arguments: after['stack']=arguments['stack']
+            if 'exclude' in arguments: after['exclude']=domino_tun.exclusions(arguments['exclude'])
+            return dict(result,would_change=before!=after,changes=['TUN interface','owned routes','network privileges'],requires_sudo=True)
         if operation in ['shell.on','shell.off']:
             current=self.ctx.shell_proxy(render=False)
             if operation=='shell.on':
@@ -516,6 +534,9 @@ class Application:
             return ctx.edit_rule(arguments['rule'],remove=operation.endswith('remove'),render=False)
         if operation=='nodes.select': return ctx.select_node(arguments['group'],arguments['node'],render=False)
         if operation in ['mode.set','log-level.set']: return ctx.set_option(operation.split('.')[0],arguments['value'],render=False)
+        if operation in ['tun.on','tun.off']:
+            import domino_tun
+            return domino_tun.set_enabled(ctx,operation=='tun.on',stack=arguments.get('stack'),exclude=arguments.get('exclude'),batch=True,render=False)
         if operation in ['shell.on','shell.off']:
             return ctx.shell_proxy(operation.split('.')[1],render=False)
         if operation.startswith('proxy.'):

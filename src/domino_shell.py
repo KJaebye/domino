@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 import re
 import shlex
+import socket
 import sys
 from typing import Optional
 
@@ -58,6 +59,15 @@ def proxy_port(app: Path) -> int:
         return value
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ValueError('Invalid terminal proxy port') from exc
+
+
+def proxy_available(port: int) -> bool:
+    """Check the local listener without sending traffic or querying a service manager."""
+    try:
+        with socket.create_connection(('127.0.0.1', port), timeout=0.1):
+            return True
+    except OSError:
+        return False
 
 
 def status(app: Path, home: Path) -> dict:
@@ -178,6 +188,8 @@ def _decode_state(encoded: str, app: Path, pid: str) -> dict:
             # unexported baseline. Restoring such a baseline would invent state.
             for item in state['owned'].values():
                 if not item['baseline']['exported']:
+                    if item['last'] == item['baseline']:
+                        item['last'] = {'present': False, 'exported': False, 'value': ''}
                     item['baseline'] = {'present': False, 'exported': False, 'value': ''}
         state['pid'] = pid
         return state
@@ -209,7 +221,9 @@ def sync_state(app: Path, current: dict, *, metadata: str = '', pid: str = '',
     commands = []
     if intent in ('on', 'off'):
         commands.append('export DOMINO_SHELL_MODE=auto')
-    desired = _desired(proxy_port(app)) if enabled else {}
+    number = proxy_port(app) if enabled else None
+    desired = _desired(number) if enabled else {}
+    available = enabled and proxy_available(number)
     legacy = _desired(legacy_port) if legacy_port else {}
     legacy_count = 0
     readonly_count = 0
@@ -238,27 +252,35 @@ def sync_state(app: Path, current: dict, *, metadata: str = '', pid: str = '',
                 item = {'baseline': snapshot, 'last': snapshot}
                 owned[name] = item
                 detached.discard(name)
-            if item:
+            if item and available:
                 last = {'present': True, 'exported': True, 'value': desired[name]}
                 if last != snapshot:
                     commands.append(f'export {name}={shlex.quote(last["value"])}')
                 item['last'] = last
                 reported[name] = last
-        elif item:
+        if item and (not enabled or not available):
             baseline = item['baseline']
-            if not baseline['present']:
-                commands.append(f'unset {name}')
-            else:
-                commands.append(f'{name}={shlex.quote(baseline["value"])}')
-                commands.append(f'export {name}' if baseline['exported'] else f'_domino_shell_unexport {name}')
+            if baseline != snapshot:
+                if not baseline['present']:
+                    commands.append(f'unset {name}')
+                else:
+                    commands.append(f'{name}={shlex.quote(baseline["value"])}')
+                    commands.append(f'export {name}' if baseline['exported'] else f'_domino_shell_unexport {name}')
             reported[name] = baseline
-            del owned[name]
+            if enabled:
+                # Retain ownership while suspended so start can restore the
+                # proxy even when the user's baseline is a nonempty value.
+                item['last'] = baseline
+            else:
+                del owned[name]
     state['detached'] = sorted(detached)
     encoded = base64.b64encode(json.dumps(state, separators=(',', ':')).encode()).decode()
     commands.append(f'export {STATE_VAR}={shlex.quote(encoded)}')
     manual = sum(name not in owned and (reported[name]['present'] or name in detached)
                  for name in VARIABLES)
     summary = _t('Domino 已接管终端代理') if len(owned)==len(VARIABLES) else _t('Domino 已接管部分变量') if owned else _t('使用原有代理设置')
+    if enabled and not available:
+        summary = _t('代理端口未就绪，终端代理已暂停')
     if manual:summary+=_t(' · 保留手动设置')
     if readonly_count:summary+=_t(' · 跳过只读变量')
     commands.append(f'_DOMINO_SHELL_SUMMARY={shlex.quote(summary)}')

@@ -6,7 +6,11 @@
 domino --output json --protocol-version 1 --non-interactive status
 domino --output json user@192.0.2.10 nodes
 domino --output json scan
+domino --output json tun status
+domino --output json --dry-run tun on --stack mixed
 ```
+
+`tun.status` 返回设备偏好以及 `interface_present`、`route_count`、`ready`；这些是接入读回，不是站点连通性证明。`tun.on` / `tun.off` 为事务写操作，可选参数 `stack`（system/gvisor/mixed）和 `exclude`（CIDR 字符串数组），支持预检、修订校验、去重与操作记录；不修改 `mode` 或规则。启停需要系统网络权限，机器调用不询问密码；配置/服务恢复失败返回 `RECOVERY_INCOMPLETE` 和 `effect: "unknown"`。服务停止会核验 TUN 网卡与路由已撤销；TUN 开启期间重新安装或回滚运行环境会要求先关闭 TUN。
 
 `scan` 对应 `source.list`，返回 `data.sources`，汇总已发现的配置文件，包含 `config`、来源标签 `name`、`default`、`compatible_config_found` 和 `proxy`；无法读取或不兼容的配置带 `config_error`。每项的 `exit_checked` 表示是否检测了配置对应的代理入口，`healthy` 表示实际 HTTPS 出网是否成功，检测失败带 `check_error`。入口最多四个并发检测，每个入口超时 5 秒，相同入口只检查一次；无代理入口时 `exit_checked` 和 `healthy` 均为 `false`。列表查询成功仍返回退出码 0，逐项健康状态由字段表达；`compatible_config_found` 不保证来源正在运行或目标能成功部署。`scan --source '/path/to/config.yaml'` 对应 `source.inspect`，检查指定的单一来源；直接调用 `source.inspect` 时仍可省略 `path` 检查默认来源。来源发现、检查和导入保持只读；管理操作只针对目标上的 Domino 自有运行时。
 

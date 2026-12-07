@@ -31,7 +31,7 @@ def glyphs():
     tree = ast.parse((ROOT / 'src/domino_tui.py').read_text())
     lines = next(ast.literal_eval(node.value) for node in tree.body
                  if isinstance(node, ast.Assign) and any(
-                     isinstance(target, ast.Name) and target.id == 'LOGO_LINES' for target in node.targets))
+                     isinstance(target, ast.Name) and target.id == 'PIXEL_LOGO_LINES' for target in node.targets))
     assert all(len(line) == 24 for line in lines)
     result = []
     for left, right in BOUNDS:

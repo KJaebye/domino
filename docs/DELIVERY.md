@@ -2,6 +2,20 @@
 
 仓库开发约定统一维护在 [AGENTS.md](../AGENTS.md)；本页记录交付流程与验收范围。[Agent 接口文档](AGENT.md) 单独描述软件的机器协议。
 
+## 1.3.2 开发修复 — 2026-12-07
+
+最新 TUN 开发快照同时实现 macOS/Linux 的 `tun on/off/status`、UI、SSH、Agent `tun.*`。Linux 用 systemd 网络能力，macOS 用受管理的 root 原生服务；规则、节点选择与代理偏好独立保留。真实 Mihomo v1.19.34 在独立 user/network namespace 中完成 IPv4/IPv6 HTTP 流量、规则分流、停服后网卡/双栈路由/策略规则恢复检查；用禁止真实 D-Bus 的环境及 resolvectl 哨兵确认 `dns-mode=disabled` 不调用系统 DNS 修改。另验证 macOS 独立工作目录通过 SAFE_PATHS 读取用户私有 provider 文件的配置解析；macOS 特权服务、权限和回滚使用模拟执行器，未做 macOS 真机 TUN 验收。
+
+完整回归 881 项、0 失败/错误、6 项跳过；报告在本机 `dist/verification.json`，日志 `dist/tun-full-regression-final.log`。随后对 TUN 就绪时的状态提示与 IPv6 DNS 作用域进行局部修订，105 项聚焦检查通过。仓库检查与 Python 3.9 语法检查通过，未宣称实际 Python 3.9 或 Ubuntu/GNOME 公司现场安装验收。最新产物使用全新的 `dist/1.3.2-tun-20261207/`；旧开发产物保留，不覆盖已发布包。真实安装、订阅、系统 DNS 与宿主机 TUN 均未切换，未发布。
+
+源码版本为 1.3.2，`BUILD_CHANNEL=development`。修复已接入终端在 `stop` 后继续使用停止的代理端口：本地监听端口不可用时恢复仍由 Domino 管理的原变量，端口恢复后按原策略重新接入；不改写终端策略或手动变量。
+
+同版本终端 logo 改为厚重块状笔画和细线描边，保留青绿色；首页与 UI 根据窗口宽高显示并排、上下或紧凑布局。`tests.test_overview_banner`、`tests.test_tui`、`tests.test_output_layout` 共 72 项通过；另检查 100/80 列渲染预览、5 种 UI 宽高下的页眉高度与行宽，以及 README 原像素字形读取。文档动图未重生成。
+
+软件更新功能加入首页正式版本检查、下载提示和 `upgrade check` / `upgrade` / `upgrade auto on/off/status`；默认仅检查，不影响 `update NAME`。升级通过原包管理器执行，读取当前命令版本防止降级，完成后重新读回；自动 APT 升级不询问密码。运行升级、首页、语言、补全、输出布局、捕获、Linux 代理、CLI 同步与构建相关检查共 130 项，通过、0 跳过；安装命令使用模拟执行器，未真实升级 APT/Homebrew/pip。合成网络响应验证每次首页启动均检查；本机官方 API 实测 TLS 连接超时，未据此宣称公共源连通。开发 wheel/runtime 使用新的 `dist/1.3.2-upgrade-20261207/`，校验与冒烟结果记录在本机产物报告。
+
+此前在临时 HOME、独立回环监听端口和合成 CLI 下运行 `tests.test_shell`、`tests.test_i18n`、`tests.test_output_layout`、`tests.test_readiness`，55 项通过、0 跳过；包含本机真实 Bash/Zsh 的停止/恢复、原值及 export 属性、手动覆盖、嵌套终端和 curl 停服后直连本地 HTTP 服务。仓库检查与 `git diff --check` 通过。未运行全量回归，未进行 macOS 服务验收；未同步真实安装、未修改真实服务或订阅，未对外发布。
+
 ## 1.3.0 当前里程碑（已发布）
 
 用户要求本轮功能与修复累计在 1.3.0。2026-11-24 发布源码已切换 `BUILD_CHANNEL=release` 并随 PR #19 合入 main，`v1.3.0` 标签固定于 `c3963b8`。现已由维护者在本机确认固定候选并完成正式发布；各渠道及下载中心摘要校验通过，后续版本仍需独立授权和确认。

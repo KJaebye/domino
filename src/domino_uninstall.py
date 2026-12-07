@@ -132,6 +132,10 @@ def uninstall(ctx, *, yes=False, non_interactive=False, dry_run=False):
     with ctx.deployment_lock():
         current = plan(ctx)
         service = current['service']
+        import domino_tun
+        if domino_tun.read_policy(ctx.APP)['enabled'] or domino_tun.has_privileges(ctx):
+            domino_tun.authorize(ctx, non_interactive)
+            domino_tun.cleanup(ctx)
         if sys.platform == 'linux' and service.exists():
             ctx.run(['sudo', *(['-n'] if non_interactive else []), '-v'])
         config = ctx.APP / 'data/config.json'
