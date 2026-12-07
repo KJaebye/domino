@@ -42,15 +42,21 @@ PIXEL_LOGO_LINES = (
     '▀▀  ▀▀▀ ▀   ▀ ▀ ▀  ▀ ▀▀▀',
 )
 
-LOGO_LINES = (
-    '██████╗   ██████╗  ███╗   ███╗ ██╗ ███╗   ██╗  ██████╗ ',
-    '██╔══██╗ ██╔═══██╗ ████╗ ████║ ██║ ████╗  ██║ ██╔═══██╗',
-    '██║  ██║ ██║   ██║ ██╔████╔██║ ██║ ██╔██╗ ██║ ██║   ██║',
-    '██║  ██║ ██║   ██║ ██║╚██╔╝██║ ██║ ██║╚██╗██║ ██║   ██║',
-    '██████╔╝ ╚██████╔╝ ██║ ╚═╝ ██║ ██║ ██║ ╚████║ ╚██████╔╝',
-    '╚═════╝   ╚═════╝  ╚═╝     ╚═╝ ╚═╝ ╚═╝  ╚═══╝  ╚═════╝ ',
+# Condensed block caps: keep a solid face and double-line offset contours.
+_LOGO_GLYPHS = (
+    ('█████╗ ', '██╔═██╗', '██║ ██║', '█████╔╝', '╚════╝ '),
+    (' ████╗ ', '██╔═██╗', '██║ ██║', '╚████╔╝', ' ╚═══╝ '),
+    ('███╗  ███╗', '████╗████║', '██╔███╔██║', '██║╚█╔╝██║', '╚═╝ ╚╝ ╚═╝'),
+    ('██╗', '██║', '██║', '██║', '╚═╝'),
+    ('██╗ ██╗', '███╗██║', '██╔███║', '██║╚██║', '╚═╝ ╚═╝'),
+    (' ████╗ ', '██╔═██╗', '██║ ██║', '╚████╔╝', ' ╚═══╝ '),
 )
-LOGO_WIDTH = len(LOGO_LINES[0])
+LOGO_LINES = tuple(' '.join(glyph[row] for glyph in _LOGO_GLYPHS).replace('█', '▉')
+                   for row in range(5))
+LOGO_WIDTH = max(map(len, LOGO_LINES))
+LOGO_FACE_COLOR = '38;2;105;201;181;48;2;63;143;130'
+LOGO_TILE_COLOR = '38;2;96;187;169;48;2;63;143;130'
+LOGO_EDGE_COLOR = '38;2;76;174;157'
 
 
 def logo_layout(columns, rows=None):
@@ -63,8 +69,14 @@ def logo_layout(columns, rows=None):
 
 
 def logo_fragments(line):
-    return [('class:brand' if filled else 'class:brand.shadow', ''.join(chars))
-            for filled, chars in groupby(line, key=lambda char: char == '█')]
+    # A seven-eighths block leaves a real vertical joint in every font. Small
+    # alternating face tones separate tile rows without expanding the banner.
+    row = LOGO_LINES.index(line)
+    cells = [('class:brand.tile.alt' if (column + row) % 2 else 'class:brand.tile', char)
+             if char == '▉' else ('class:brand.shadow', char)
+             for column, char in enumerate(line)]
+    return [(name, ''.join(char for _, char in group))
+            for name, group in groupby(cells, key=lambda cell: cell[0])]
 
 
 def command_banner(data, version, *, columns=100, color=None):
@@ -79,7 +91,9 @@ def command_banner(data, version, *, columns=100, color=None):
         return value+'…' if width else ''
     def style(value, code): return human_style(value,code,color=color)
     def logo(line):
-        return ''.join(style(value,'1;36' if name=='class:brand' else '2;36')
+        return ''.join(style(value,{'class:brand.tile':LOGO_FACE_COLOR,
+                                    'class:brand.tile.alt':LOGO_TILE_COLOR,
+                                    'class:brand.shadow':LOGO_EDGE_COLOR}[name])
                        for name,value in logo_fragments(line))
     mode={'rule':_t('规则'),'global':_t('全局'),'direct':_t('直连')}.get(str(data.get('mode')),_t('模式未知'))
     metadata='localhost  ·  '+text(data.get('subscription') or (_t('未关联配置库') if data.get('installed') else _t('未初始化')))+'  ·  '+mode
@@ -430,7 +444,9 @@ class Workspace:
 
         self.app = Application(layout=Layout(root, focused_element=self.input), key_bindings=bindings,
             style=Style.from_dict({
-                'brand': '#58bda6 bold', 'brand.shadow': '#397d70 nobold',
+                'brand': '#69c9b5 bold', 'brand.shadow': '#4cae9d nobold',
+                'brand.tile': '#69c9b5 bg:#3f8f82 nobold',
+                'brand.tile.alt': '#60bba9 bg:#3f8f82 nobold',
                 'title': 'bold', 'muted': '#8a8f98', 'info': '', 'command': '#78b4ed bold',
                 'success': '#67c5a4', 'error': '#ed8274', 'prompt': '#58bda6 bold',
                 'composer.border': '#68717d', 'selected': 'bg:#284b47 #f3fff9 bold',

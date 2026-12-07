@@ -809,7 +809,17 @@ def publish_local(work, repo, requested, selected, credentials, dry_run=False, c
                 # libraries. Per-command stderr and the exception type identify failure.
                 detail = str(error) if isinstance(error, (ValueError, RuntimeError)) else type(error).__name__
                 print(channel + ': failed (' + detail + ')', file=sys.stderr)
-        return summary(work, results, selected, False)
+        report = summary(work, results, selected, False)
+        if report['complete']:
+            try:
+                report = record_deployment(work)
+                print('deployment: verified')
+            except Exception:
+                report['deployment'] = {'state': 'reporting_failed'}
+                write_json(work / 'release-status.json', report)
+                print('Release channels verified, but GitHub deployment reporting failed. '
+                      'Retry record-deployment with the same --work; do not rebuild packages.', file=sys.stderr)
+        return report
     except Exception:
         if 'prepare' not in results:
             results['prepare'] = 'failure'
@@ -826,6 +836,47 @@ def publish_local(work, repo, requested, selected, credentials, dry_run=False, c
             os.environ.pop('RELEASE_LOCAL_API', None)
         else:
             os.environ['RELEASE_LOCAL_API'] = previous_api
+
+
+def record_deployment(work):
+    """Report an already completed local release; never publish software here."""
+    report = json.loads((work / 'release-status.json').read_text())
+    plan = plan_at(work)
+    if (report.get('complete') is not True or report.get('dry_run') is not False
+            or report.get('version') != plan['version'] or report.get('source_sha') != plan['source_sha']
+            or any(report.get('jobs', {}).get(name) != 'success'
+                   for name in ('prepare', 'github', 'pypi', 'brew', 'apt'))
+            or any(report.get('channels', {}).get(name) != 'verified' for name in ('pypi', 'brew', 'apt'))):
+        raise ValueError('Only a complete verified release can update the release deployment')
+    repo, sha = plan['repository'], plan['source_sha']
+    tag = 'v' + version(plan['version'])
+    published = release_for_tag(repo, tag)
+    if not published or published.get('draft') or published.get('prerelease'):
+        raise ValueError('Deployment needs a published stable GitHub release')
+    if api(f'repos/{repo}/commits/{tag}')['sha'] != sha:
+        raise ValueError('Deployment tag differs from the completed release source')
+    url = f'https://github.com/{repo}/releases/tag/{tag}'
+    endpoint = f'repos/{repo}/deployments'
+    matches = api(endpoint + '?environment=release&sha=' + sha + '&per_page=100')
+    matches = [item for item in matches if item.get('sha') == sha
+               and item.get('environment') == 'release'
+               and isinstance(item.get('payload'), dict) and item['payload'].get('version') == plan['version']]
+    if matches:
+        deployment = matches[0]
+    else:
+        deployment = api(endpoint, data={'ref': sha, 'auto_merge': False, 'required_contexts': [],
+            'environment': 'release', 'description': 'Verified local release ' + tag,
+            'production_environment': True, 'transient_environment': False,
+            'payload': {'version': plan['version'], 'source_sha': sha, 'publisher': 'local'}})
+    identity = deployment.get('id')
+    if type(identity) is not int or deployment.get('sha') != sha or deployment.get('environment') != 'release':
+        raise ValueError('GitHub returned an unexpected deployment identity')
+    api(endpoint + '/' + str(identity) + '/statuses', data={
+        'state': 'success', 'description': 'GitHub, PyPI, Homebrew and APT verified',
+        'environment': 'release', 'environment_url': url, 'log_url': url, 'auto_inactive': True})
+    report['deployment'] = {'state': 'success', 'id': identity, 'url': url}
+    write_json(work / 'release-status.json', report)
+    return report
 
 
 def summary(work, results, selected, dry_run):
@@ -854,7 +905,7 @@ def summary(work, results, selected, dry_run):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=['publish', 'resolve', 'prepare', 'publish-github', 'stage-pypi',
-                                            'verify-pypi', 'verify-brew', 'publish-brew', 'prepare-apt', 'verify-apt', 'summary'])
+                                            'verify-pypi', 'verify-brew', 'publish-brew', 'prepare-apt', 'verify-apt', 'summary', 'record-deployment'])
     parser.add_argument('--work', type=Path)
     parser.add_argument('--source', type=Path, default=Path('.release-source'))
     parser.add_argument('--version', default=os.environ.get('RELEASE_VERSION'))
@@ -880,6 +931,9 @@ def main():
                 os.environ.get('RELEASE_APT_URL') or None, os.environ.get('RELEASE_APT_REPOSITORY') or None)
     elif operation == 'prepare':
         prepare(args.work, args.source.resolve(), candidate=args.candidate.resolve() if args.candidate else None)
+    elif operation == 'record-deployment':
+        os.environ['RELEASE_LOCAL_API'] = '1'
+        print(json.dumps(record_deployment(args.work)))
     elif operation == 'summary':
         needs = json.loads(os.environ['RELEASE_JOB_RESULTS'])
         results = {name: job['result'] for name, job in needs.items()}
