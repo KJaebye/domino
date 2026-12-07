@@ -1,5 +1,6 @@
 """TUN transitions use private fixtures; no host service, routing or DNS changes."""
 import copy
+import errno
 import json
 import os
 from pathlib import Path
@@ -226,6 +227,31 @@ class TunTests(unittest.TestCase):
 
 class MacTunTests(unittest.TestCase):
     setUp=TunTests.setUp
+
+    def test_user_handoff_waits_for_both_ports_even_without_a_listener(self):
+        first, busy, proxy, controller = [Mock() for _ in range(4)]
+        busy.bind.side_effect = OSError(errno.EADDRINUSE, 'root-owned TCP endpoint')
+        with patch.object(tun.socket, 'socket', side_effect=[first, busy, proxy, controller]), \
+                patch.object(tun.time, 'sleep') as sleep:
+            tun.wait_user_ports(self.ctx)
+        sleep.assert_called_once_with(.2)
+        proxy.bind.assert_called_once_with(('127.0.0.1', 17897))
+        controller.bind.assert_called_once_with(('127.0.0.1', 19091))
+        for probe in [first, busy, proxy, controller]:
+            probe.close.assert_called_once()
+            probe.listen.assert_not_called()
+
+    def test_user_handoff_has_a_deadline_and_keeps_original_ports(self):
+        probe = Mock()
+        probe.bind.side_effect = OSError(errno.EADDRINUSE, 'busy')
+        with patch.object(tun.socket, 'socket', return_value=probe), \
+                patch.object(tun.time, 'monotonic', side_effect=[0, 90]):
+            with self.assertRaises(DomainError) as error:
+                tun.wait_user_ports(self.ctx)
+        self.assertEqual(error.exception.code, 'TUN_PORT_HANDOFF_TIMEOUT')
+        probe.close.assert_called_once()
+        self.assertEqual(json.loads((self.app/'data/config.json').read_text()), self.profile)
+
     def test_native_root_service_never_executes_python_or_user_writable_core(self):
         app=self.app/native.APP_NAME
         (app/native.EXECUTABLE).parent.mkdir(parents=True)

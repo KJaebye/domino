@@ -2243,4 +2243,5 @@ ENGLISH = {'语言偏好保存在本机；请使用 domino language zh 或 domin
  '网卡和路由已撤销': 'Interface and routes removed',
  '请先安装 Domino 运行环境，再设置 TUN。': 'Install the Domino runtime before configuring TUN.',
  '请先运行 domino tun off，再重新安装或回滚运行环境。': 'Run domino tun off before reinstalling or rolling back the runtime.',
- '当前内核不支持确认 TUN 的 dns-mode=disabled，请先更新 Mihomo。': 'The current core cannot confirm TUN dns-mode=disabled; update Mihomo first.'}
+ '当前内核不支持确认 TUN 的 dns-mode=disabled，请先更新 Mihomo。': 'The current core cannot confirm TUN dns-mode=disabled; update Mihomo first.',
+ 'macOS 尚未释放原代理端口，无法恢复普通用户服务。': 'macOS has not released the original proxy ports; the user service cannot resume yet.'}

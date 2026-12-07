@@ -3,6 +3,7 @@
 """Owned TUN preferences and transactional service transitions; rules stay independent."""
 from domino_i18n import tr as _t
 import copy
+import errno
 import ipaddress
 import json
 import os
@@ -271,6 +272,36 @@ def prepare_engine(ctx, policy):
         linux_privileges(ctx, policy['enabled'])
 
 
+def wait_user_ports(ctx, timeout=90):
+    """Darwin can retain root-owned TCP endpoints after the root core exits.
+
+    An unprivileged bind, unlike a connect/listener check, also detects the
+    cross-UID TIME_WAIT/FIN_WAIT restriction. Do not change ports or sysctls.
+    """
+    profile = json.loads((ctx.APP / 'data/config.json').read_text())
+    ports = [profile['mixed-port'], int(profile['external-controller'].rsplit(':', 1)[1])]
+    deadline = time.monotonic() + timeout
+    while True:
+        probes = []
+        try:
+            for port in ports:
+                probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                probes.append(probe)
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                probe.bind(('127.0.0.1', port))
+            return
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE:
+                raise
+            if time.monotonic() >= deadline:
+                raise DomainError(_t('macOS 尚未释放原代理端口，无法恢复普通用户服务。'),
+                                  code='TUN_PORT_HANDOFF_TIMEOUT', exit_code=7) from None
+        finally:
+            for probe in probes:
+                probe.close()
+        time.sleep(.2)
+
+
 def start_engine(ctx, policy):
     if sys.platform == 'darwin':
         if policy['enabled']:
@@ -278,6 +309,7 @@ def start_engine(ctx, policy):
             start(ctx)
         else:
             import domino_macos
+            wait_user_ports(ctx)
             domino_macos.launch('enable', domino_macos.domain() + '/' + domino_macos.LABEL)
             domino_macos.start(ctx.HOME)
     else:

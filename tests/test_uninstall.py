@@ -14,6 +14,7 @@ import domino_cli as cli
 import domino_completion as completion
 import domino_macos as mac
 import domino_macos_app as native
+import domino_tun_macos as mac_tun
 import domino_uninstall as uninstall
 import domino_tui as ui
 import install_domino as ctx
@@ -37,6 +38,8 @@ class UninstallTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         for key, value in [('HOME', self.home), ('APP', self.app), ('BACKUPS', self.backups), ('SERVICE', self.service)]:
             self.stack.enter_context(patch.object(ctx, key, value))
+        self.stack.enter_context(patch.object(mac_tun, 'ROOT', self.root / 'privileged'))
+        self.stack.enter_context(patch.object(mac_tun, 'DAEMONS', self.root / 'daemons'))
         self.stack.enter_context(redirect_stdout(io.StringIO()))
         self.calls = []
         self.run = self.stack.enter_context(patch.object(ctx, 'run', side_effect=lambda *a, **k: self.calls.append('auth')))
@@ -255,7 +258,11 @@ class UninstallRoutingTests(unittest.TestCase):
         original = cli.remote_source
         def isolated(source):
             return original(source).replace("SERVICE = Path('/etc/systemd/system/domino.service')",
-                "SERVICE = Path.home() / 'fixture-system/domino.service'")
+                "SERVICE = Path.home() / 'fixture-system/domino.service'").replace(
+                "ROOT = Path('/Library/PrivilegedHelperTools/io.github.kjaebye.domino.tun')",
+                "ROOT = Path.home() / 'fixture-system/privileged'").replace(
+                "DAEMONS = Path('/Library/LaunchDaemons')",
+                "DAEMONS = Path.home() / 'fixture-system/daemons'")
         with patch.object(cli, 'remote_source', side_effect=isolated):
             return ssh.action_argv('uninstall', *options)
 
