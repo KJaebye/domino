@@ -4,6 +4,18 @@
 
 ## 1.3.2 开发修复 — 2026-12-07
 
+### macOS 真机补充验收
+
+本轮在 macOS 26.6.2、Apple Silicon 真机使用 1.3.2 候选源码完成 TUN 开启、真实流量、停止、启动、重启与关闭恢复。执行环境的 Python 3.10.7 与本机构建的原生启动器为 x86_64（Rosetta），Mihomo 为 arm64；不据此宣称 Intel 真机或纯 arm64 启动器矩阵通过。本机原安装命令仍为 1.3.1，验收显式使用仓库候选命令，未升级包管理器安装的 CLI。
+
+发现关闭 TUN 后由 root 切回普通用户时，原 TCP 连接残留会导致原端口暂时不能由普通用户重新绑定。增加双端口实际绑定检查，最多等待 90 秒后失败回滚；不改端口或系统 TCP 参数。此前关闭失败及一次恢复不完整的报告、配置备份保留在本机；恢复到一致的 TUN 开启状态后重新执行完整生命周期，18 项断言通过。最终 TUN 关闭、专属特权服务及文件已移除，用户服务已恢复，节点、规则、模式、系统 DNS 与系统代理核对通过。
+
+关闭显式代理的 Cloudflare/Google HTTPS 请求及证书校验通过，控制接口记录到真实 `Tun` 入站连接；关闭后另验证普通用户服务代理 HTTPS 为 204、证书校验通过。系统 DNS 未修改；运行配置内部 DNS 按现有独立解析策略重建。相关 122 项检查、卸载 19 项及稳定服务状态下 Agent 33 项复测通过。修复测试隔离中的 macOS Python 缓存与宿主特权路径引用问题。
+
+真机报告和失败诊断保存在本机 `dist/macos-tun-acceptance-20261207/`，包含私有配置，不提交或上传。修复后的 wheel/runtime 位于全新 `dist/1.3.2-macos-handoff-20261207/`，摘要、METADATA、源码清单、临时 HOME/源码目录外冒烟与 Twine 校验通过。此记录不代表公开发布或 macOS 重启自启、IPv6、公司现场内网验收；本机配置未开启 IPv6。维护者确认 Ubuntu CI 已通过，Ubuntu 真机验收仍独立保留。
+
+### 此前开发快照记录
+
 最新 TUN 开发快照同时实现 macOS/Linux 的 `tun on/off/status`、UI、SSH、Agent `tun.*`。Linux 用 systemd 网络能力，macOS 用受管理的 root 原生服务；规则、节点选择与代理偏好独立保留。真实 Mihomo v1.19.34 在独立 user/network namespace 中完成 IPv4/IPv6 HTTP 流量、规则分流、停服后网卡/双栈路由/策略规则恢复检查；用禁止真实 D-Bus 的环境及 resolvectl 哨兵确认 `dns-mode=disabled` 不调用系统 DNS 修改。另验证 macOS 独立工作目录通过 SAFE_PATHS 读取用户私有 provider 文件的配置解析；macOS 特权服务、权限和回滚使用模拟执行器，未做 macOS 真机 TUN 验收。
 
 完整回归 881 项、0 失败/错误、6 项跳过；报告在本机 `dist/verification.json`，日志 `dist/tun-full-regression-final.log`。随后对 TUN 就绪时的状态提示与 IPv6 DNS 作用域进行局部修订，105 项聚焦检查通过。仓库检查与 Python 3.9 语法检查通过，未宣称实际 Python 3.9 或 Ubuntu/GNOME 公司现场安装验收。最新产物使用全新的 `dist/1.3.2-tun-20261207/`；旧开发产物保留，不覆盖已发布包。真实安装、订阅、系统 DNS 与宿主机 TUN 均未切换，未发布。
