@@ -8,6 +8,8 @@
 
 同版本终端 logo 改为厚重块状笔画和细线描边，保留青绿色；首页与 UI 根据窗口宽高显示并排、上下或紧凑布局。`tests.test_overview_banner`、`tests.test_tui`、`tests.test_output_layout` 共 72 项通过；另检查 100/80 列渲染预览、5 种 UI 宽高下的页眉高度与行宽，以及 README 原像素字形读取。文档动图未重生成。
 
+软件更新功能加入首页正式版本检查、下载提示和 `upgrade check` / `upgrade` / `upgrade auto on/off/status`；默认仅检查，不影响 `update NAME`。升级通过原包管理器执行，读取当前命令版本防止降级，完成后重新读回；自动 APT 升级不询问密码。运行升级、首页、语言、补全、输出布局、捕获、Linux 代理、CLI 同步与构建相关检查共 130 项，通过、0 跳过；安装命令使用模拟执行器，未真实升级 APT/Homebrew/pip。合成网络响应验证每次首页启动均检查；本机官方 API 实测 TLS 连接超时，未据此宣称公共源连通。开发 wheel/runtime 使用新的 `dist/1.3.2-upgrade-20261207/`，校验与冒烟结果记录在本机产物报告。
+
 此前在临时 HOME、独立回环监听端口和合成 CLI 下运行 `tests.test_shell`、`tests.test_i18n`、`tests.test_output_layout`、`tests.test_readiness`，55 项通过、0 跳过；包含本机真实 Bash/Zsh 的停止/恢复、原值及 export 属性、手动覆盖、嵌套终端和 curl 停服后直连本地 HTTP 服务。仓库检查与 `git diff --check` 通过。未运行全量回归，未进行 macOS 服务验收；未同步真实安装、未修改真实服务或订阅，未对外发布。
 
 ## 1.3.0 当前里程碑（已发布）

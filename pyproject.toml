@@ -45,7 +45,7 @@ domino-install = "domino_install:package_install"
 [tool.setuptools]
 package-dir = {"" = "src"}
 packages = ["domino_assets"]
-py-modules = ["domino_translations", "domino_i18n", "domino_cli", "install_domino", "domino_macos", "domino_linux", "domino_tui", "domino_subscriptions", "domino_install", "domino_model", "domino_store", "domino_service", "domino_resources", "domino_logs", "domino_agent", "domino_agent_backend", "domino_shell", "domino_sources", "domino_completion", "domino_uninstall", "domino_client_sources", "domino_cli_sync", "domino_doctor", "domino_macos_app", "domino_macos_app_build"]
+py-modules = ["domino_translations", "domino_i18n", "domino_cli", "install_domino", "domino_macos", "domino_linux", "domino_tui", "domino_subscriptions", "domino_install", "domino_model", "domino_store", "domino_service", "domino_resources", "domino_logs", "domino_agent", "domino_agent_backend", "domino_shell", "domino_sources", "domino_completion", "domino_uninstall", "domino_client_sources", "domino_cli_sync", "domino_doctor", "domino_macos_app", "domino_macos_app_build", "domino_upgrade"]
 
 [tool.setuptools.package-data]
 domino_assets = ["*.icns"]

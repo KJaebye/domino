@@ -55,7 +55,8 @@ class CatchTests(unittest.TestCase):
 
     def test_bare_command_is_grouped_static_overview(self):
         with patch.object(tool, 'build_parser') as parser, patch.object(tool, 'cache_dir') as cache, \
-             patch.object(tool, 'collect_sources') as scan, patch.object(tool, 'discover_sources') as discover:
+             patch.object(tool, 'collect_sources') as scan, patch.object(tool, 'discover_sources') as discover, \
+             patch('domino_upgrade.startup'):
             self.assertEqual(tool.main([]), 0)
         text = self.out.getvalue()
         self.assertIn('usage: domino [USER@IP] COMMAND [ARGS] [options]', text)

@@ -7,7 +7,7 @@
 Domino 提供完全命令行的代理安装和管理，仅管理自己安装的 Mihomo 运行时。在本机初始化独立 Mihomo 服务，或将当前生效的 **Clash/Mihomo 节点、分流规则和选中节点**部署到指定 Linux 设备。外部配置和当前节点选择仅作为只读导入来源，不接管外部客户端。部署后目标设备不依赖源电脑在线。
 
 ```bash
-domino    # 只显示常用操作，不修改系统
+domino    # 显示常用操作并检查新版；默认仅提示
 domino catch    # 选择外部配置，保存到 Domino 配置库
 domino user@192.168.1.10 deploy    # 将翻墙能力复制到指定电脑
 ```
@@ -15,6 +15,22 @@ domino user@192.168.1.10 deploy    # 将翻墙能力复制到指定电脑
 先按 [安装步骤](../README.md#1-安装) 创建并激活 venv，再用 `python -m pip install --upgrade domino-proxy` 安装 CLI。Python 包不包含 Mihomo；首次在本机使用代理时，再运行 `domino-install` 联网下载内核并配置后台服务。仅管理远端可跳过本机初始化。下文的 `./install.sh` 用于源码安装。
 
 安装结束统一显示“安装结果”：后台服务、配置、补全、终端代理策略和实际出网分别列出。无订阅时下一步是 `domino add "名称"`；已有配置时使用 `domino status` 检查应用接入。服务已启动不等于浏览器或当前终端已经使用代理。
+
+## 软件更新
+
+不带参数运行 `domino` 时，会联网查询 Domino 最新正式 Release。有新版时显示版本号、下载页面和 `domino upgrade` 提示；默认不下载安装。每次启动均检查，网络请求最多等待约 3 秒；断网或检查失败会显示暂不可用，不影响首页和后续命令。只检查 Domino 软件，不检查 Mihomo 内核、配置订阅、草稿或预发布版本，不降级较新的本机版本。`--version`、帮助、补全、JSON/Agent 命令与其他子命令不触发这项启动检查。
+
+```bash
+domino upgrade check       # 手动检查正式最新版
+domino upgrade             # 按原安装渠道下载并升级软件
+domino upgrade auto on     # 运行 domino 时，发现新版后自动升级
+domino upgrade auto off    # 恢复为仅检查和提示
+domino upgrade auto status # 查看自动升级偏好
+```
+
+`domino update NAME` 继续表示更新指定配置的订阅内容，与软件升级无关。软件升级当前支持可识别的 APT、Homebrew 和非 editable 的 pip/pipx 虚拟环境；源码、独立 runtime 或未知安装方式显示下载页面，要求使用原安装方式，不覆盖入口。升级后重新运行当前命令入口核验版本，失败或读回版本不符时报告未完成。软件升级不调用服务重启或切换订阅。
+
+自动升级默认关闭，偏好保存在权限受限的 `~/.config/domino/upgrade.json`；它在运行不带参数的 `domino` 时触发，不安装定时任务。APT 自动升级使用非交互 sudo，无可用权限时报告失败，需手动运行 `domino upgrade`；不会弹出后台密码询问。设置 `DOMINO_NO_UPDATE_CHECK=1` 可跳过首页自动检查与自动升级，显式 `domino upgrade check` 仍会联网查询。
 
 ## Tab 补全
 

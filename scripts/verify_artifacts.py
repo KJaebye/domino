@@ -49,6 +49,9 @@ def verify(release):
 
             for name in list(env):
                 if name.startswith('DOMINO_') or name.startswith('_DOMINO'):env.pop(name)
+            # Release checks are covered by synthetic responses, not live API
+            # availability during artifact integrity and offline smoke checks.
+            env['DOMINO_NO_UPDATE_CHECK']='1'
             bootstrap='import sys,runpy;from pathlib import Path;p=Path(sys.argv.pop(1));sys.path[:0]=[str(p),str(p/"_vendor")];sys.argv[0]="domino";runpy.run_module("domino_cli",run_name="__main__")'
             def run(args):
                 result=subprocess.run([sys.executable,'-I','-c',bootstrap,str(location),*args],env=env,cwd=work,
@@ -57,6 +60,8 @@ def verify(release):
                 return result.stdout
             assert run(['--version']).strip()==version
             assert 'Domino' in run([]);assert 'usage:' in run(['-h'])
+            assert 'upgrade' in run(['upgrade','-h'])
+            assert 'Automatic upgrades' in run(['upgrade','auto','status'])
             assert json.loads(run(['shell','status','--json']))['policy_only']
             assert json.loads(run(['--output','json','capabilities']))['data']['application_version']==version
             assert not list(home.iterdir()),'read-only smoke modified HOME'

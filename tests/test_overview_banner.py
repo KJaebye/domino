@@ -17,6 +17,11 @@ setUpModule, tearDownModule = chinese_ui()
 
 
 class OverviewBannerTests(unittest.TestCase):
+    def setUp(self):
+        check=patch('domino_upgrade.startup')
+        check.start()
+        self.addCleanup(check.stop)
+
     def test_snapshot_uses_runtime_mode_and_registry_name_without_probing_or_writing(self):
         with tempfile.TemporaryDirectory() as directory:
             home=Path(directory);app=home/'app';(app/'data').mkdir(parents=True)
