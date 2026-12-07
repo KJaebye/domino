@@ -143,7 +143,7 @@ class OutputLayoutTests(unittest.TestCase):
         self.environment={k:v for k,v in os.environ.items() if k not in shell.VARIABLES and
                           not k.startswith(('DOMINO_','_DOMINO','PYTHON','BASH_ENV','ENV','ZDOTDIR'))}
         self.environment.update(HOME=str(self.home),ZDOTDIR=str(self.home),PATH=str(binary.parent)+':'+os.environ['PATH'],
-                                TERM='xterm-256color',DOMINO_LANG='zh')
+                                TERM='xterm-256color',DOMINO_LANG='zh',DOMINO_NO_UPDATE_CHECK='1')
 
     def test_real_cli_human_commands_and_raw_protocols(self):
         for arguments in ([],['--help'],['list'],['scan'],['shell','status'],['shell','off'],['language']):

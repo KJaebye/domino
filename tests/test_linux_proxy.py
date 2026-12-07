@@ -173,7 +173,7 @@ class LinuxProxyTests(unittest.TestCase):
         sudo.assert_not_called()
 
     def test_overview_help_is_platform_neutral_and_headless_status_is_truthful(self):
-        with redirect_stdout(io.StringIO()) as output:cli.main([])
+        with redirect_stdout(io.StringIO()) as output,patch('domino_upgrade.startup'):cli.main([])
         self.assertNotIn('macOS',output.getvalue())
         result={'installed':True,'active':True,'enabled':True,'healthy':True,'system_proxy':{'routing':'unsupported'}}
         text=control.status_text(result)

@@ -7,7 +7,7 @@
 Domino 提供完全命令行的代理安装和管理，仅管理自己安装的 Mihomo 运行时。在本机初始化独立 Mihomo 服务，或将当前生效的 **Clash/Mihomo 节点、分流规则和选中节点**部署到指定 Linux 设备。外部配置和当前节点选择仅作为只读导入来源，不接管外部客户端。部署后目标设备不依赖源电脑在线。
 
 ```bash
-domino    # 只显示常用操作，不修改系统
+domino    # 显示常用操作并检查新版；默认仅提示
 domino catch    # 选择外部配置，保存到 Domino 配置库
 domino user@192.168.1.10 deploy    # 将翻墙能力复制到指定电脑
 ```
@@ -15,6 +15,44 @@ domino user@192.168.1.10 deploy    # 将翻墙能力复制到指定电脑
 先按 [安装步骤](../README.md#1-安装) 创建并激活 venv，再用 `python -m pip install --upgrade domino-proxy` 安装 CLI。Python 包不包含 Mihomo；首次在本机使用代理时，再运行 `domino-install` 联网下载内核并配置后台服务。仅管理远端可跳过本机初始化。下文的 `./install.sh` 用于源码安装。
 
 安装结束统一显示“安装结果”：后台服务、配置、补全、终端代理策略和实际出网分别列出。无订阅时下一步是 `domino add "名称"`；已有配置时使用 `domino status` 检查应用接入。服务已启动不等于浏览器或当前终端已经使用代理。
+
+## 软件更新
+
+不带参数运行 `domino` 时，会联网查询 Domino 最新正式 Release。有新版时显示版本号、下载页面和 `domino upgrade` 提示；默认不下载安装。每次启动均检查，网络请求最多等待约 3 秒；断网或检查失败会显示暂不可用，不影响首页和后续命令。只检查 Domino 软件，不检查 Mihomo 内核、配置订阅、草稿或预发布版本，不降级较新的本机版本。`--version`、帮助、补全、JSON/Agent 命令与其他子命令不触发这项启动检查。
+
+```bash
+domino upgrade check       # 手动检查正式最新版
+domino upgrade             # 按原安装渠道下载并升级软件
+domino upgrade auto on     # 运行 domino 时，发现新版后自动升级
+domino upgrade auto off    # 恢复为仅检查和提示
+domino upgrade auto status # 查看自动升级偏好
+```
+
+`domino update NAME` 继续表示更新指定配置的订阅内容，与软件升级无关。软件升级当前支持可识别的 APT、Homebrew 和非 editable 的 pip/pipx 虚拟环境；源码、独立 runtime 或未知安装方式显示下载页面，要求使用原安装方式，不覆盖入口。升级后重新运行当前命令入口核验版本，失败或读回版本不符时报告未完成。软件升级不调用服务重启或切换订阅。
+
+自动升级默认关闭，偏好保存在权限受限的 `~/.config/domino/upgrade.json`；它在运行不带参数的 `domino` 时触发，不安装定时任务。APT 自动升级使用非交互 sudo，无可用权限时报告失败，需手动运行 `domino upgrade`；不会弹出后台密码询问。设置 `DOMINO_NO_UPDATE_CHECK=1` 可跳过首页自动检查与自动升级，显式 `domino upgrade check` 仍会联网查询。
+
+## TUN 接入
+
+TUN 与系统代理是流量接入方式；`rule/global/direct` 决定流量进入 Mihomo 后如何分流。Domino 默认关闭 TUN，显式开启后保留原规则、provider、配置名称、模式和有效的手动节点选择。切换或更新订阅继续保留本机 TUN 偏好，导出/部署包不自动替其他设备开启 TUN。
+
+```bash
+domino tun status           # 偏好、实际网卡和路由状态
+domino tun on               # 开启本机 TUN 接入
+domino tun off              # 关闭 TUN，撤销专用权限
+domino mode --set rule      # TUN 同样可以使用规则分流
+domino USER@IP tun on       # 管理已安装 Domino 的远端设备
+```
+
+UI 使用 `/tun` 选择开启、关闭或状态，也可输入 `/tun on/off/status`。开启/关闭时，正在运行的内核会短暂重启，并恢复仍有效的节点选择；如果服务已停止，只保存偏好和准备/清理专用权限，不自动启动。之后 `domino start` 按偏好启动 TUN，`domino stop` 停止内核并核验 TUN 网卡、路由与策略规则已经撤销；停止不关闭持久化的 TUN 偏好。系统代理和 `shell` 开关继续独立管理，开启 TUN 不自动清空它们。
+
+默认排除回环、链路本地、`10/8`、`172.16/12`、`192.168/16` 和 `fc00::/7`。排除流量直接遵循系统/VPN 路由，不进入 Mihomo 的规则。可用重复的 `--exclude CIDR` **替换私网排除列表**；回环和链路本地始终排除。例如 `domino tun on --exclude 10.20.0.0/16 --exclude 192.168.0.0/16`。`--stack system/gvisor/mixed` 选择协议栈，默认 mixed。IPv6 接管遵循当前配置的 `ipv6` 设置：开启时配置 IPv6 TUN 地址；未开启时仅接管 IPv4。
+
+DNS 使用 `dns-mode: disabled`，不改写系统 DNS 设置；启用/启动时读取系统的非回环 DNS 上游，避免内部解析递归到本机 stub。继续读取系统 hosts，使用内部 DNS 劫持及 HTTP/TLS/QUIC 嗅探辅助规则匹配。网络或 VPN 的 DNS 发生变化后，运行 `domino restart` 刷新上游。需要内核能读回 `tun.dns-mode=disabled`；不兼容内核会报告失败并尝试恢复，本轮独立内核验证使用 Mihomo v1.19.34。
+
+Linux 需要 systemd、`ip` 与 `/dev/net/tun`；首次开启需 sudo。Domino 只添加受管理的服务 drop-in，授予 `CAP_NET_ADMIN`/`CAP_NET_RAW`，内核仍以原用户运行；关闭时移除该 drop-in。macOS 首次开启需 sudo，并需要完整的已签名 Domino 原生应用：将原生启动器和内核复制到 root 所有、不可由普通用户写入的专用目录，使用按用户区分的 LaunchDaemon，暂停原 LaunchAgent；关闭后删除专用服务并恢复用户 LaunchAgent。特权服务不执行用户可写的 Python 脚本。`--batch` 禁止密码询问，需要预先具备权限。
+
+TUN 偏好保存在运行目录的 `tun-policy.json`，变更前备份配置。配置校验、网卡/路由读回或节点恢复失败时尝试恢复旧配置和服务；恢复不完整会保留备份并明确报告。重新安装或回滚运行环境前应先 `domino tun off`；卸载会清理已确认属于 Domino 的 TUN 服务和权限。TUN 就绪仅表示配置、网卡和路由已读回，不表示所有目的站点均可访问。macOS 真机与公司 VPN 共存仍需独立验收。
 
 ## Tab 补全
 
@@ -340,7 +378,7 @@ domino restart   # 重启并重新接通支持的桌面系统代理
 
 普通安装不自动接通系统代理；配置好订阅后可运行 `domino start`。`catch` 成功后自动执行开启流程，已有安装保留当前配置和节点选择。Ubuntu GNOME 桌面通过当前用户的 GSettings 与会话 D-Bus 管理代理；SSH 调用可使用同一用户已有的 GNOME 会话。Ubuntu Server / 无 GNOME 会话时沿用 systemd 服务管理，明确提示代理入口已就绪，终端应用使用 `domino shell on`；不修改 `/etc/environment`、APT 配置或其他用户的代理。该桌面代理机制参见 [GNOME 官方文档](https://help.gnome.org/gnome-help/net-proxy.html)。原 `domino proxy status/on/off` 保留为隐藏的兼容入口，用于单独检查或修改系统代理，以及 `--service 'Wi-Fi'` 等高级操作。
 
-**终端代理仍独立管理。** `domino shell on/off/status` 管理当前用户的终端代理策略，服务启停不会改写 `http_proxy`、`https_proxy` 等 shell 变量或终端策略。系统代理与终端代理都不是全流量接管；应用是否读取这些设置取决于程序本身。
+**终端代理策略仍独立管理。** `domino shell on/off/status` 管理当前用户的终端代理偏好，服务启停不改写这项偏好。已接入的自动模式终端在命令返回或下次提示符时检查本地代理端口：`stop` 后端口不可用，恢复仍由 Domino 管理的原变量，避免程序继续连接已停止的端口；`start` 后端口恢复，按开启的策略重新接入。策略关闭时不会自动开启。系统代理与终端代理都不是全流量接管；应用是否读取这些设置取决于程序本身。
 
 全新 macOS / Linux 安装的终端策略均默认为 `off`，与是否提供订阅无关。已有策略在重装、升级和重新部署时保留；尚无策略的旧安装中，只有完整匹配已识别旧版 Linux 固定导出模板的环境才迁移为 `on`，旧版 macOS 迁移为 `off`。`--no-shell-env` 跳过本次 shell 环境修改并保留此前设置，不会撤销旧代理环境或重置策略。
 
@@ -357,7 +395,7 @@ domino shell off    # 关闭策略，并恢复仍由 Domino 管理的原变量
 
 包装函数逐个管理 `http_proxy`、`https_proxy`、`all_proxy`、`no_proxy` 及其大写形式。开启前保存变量是否存在、值及是否 export；重复开启保留最初基线，关闭时仅恢复仍属于 Domino 的变量。手动赋值、`unset` 或更改 export 属性后，该变量脱离管理，不会在下次提示符被覆盖；自动启动同步也保护已有、未归 Domino 管理的变量。显式在本机执行 `domino shell on` 可以重新接管它们，并保存此时的基线。无法检测把变量手动赋成完全相同值且属性不变的操作。嵌套 shell 继承管理元数据，避免把 Domino 值误存为原始基线；子 shell 不会凭空恢复父 shell 未 export 的变量。
 
-其他已接入终端在下一次提示符同步策略；没有加载器的终端不会自动改变。普通 CLI 子进程只能确认策略写入，不能修改或断言父 shell 已应用；机器结果始终标明 `policy_only: true`、`current_shell_applied: false`。远端 `domino USER@IP shell on/off` 只操作目标用户策略，不会把远端代理应用到调用方终端。UI 支持 `/shell`、`/shell status`、`/shell on`、`/shell off`，同样只改变当前目标策略，退出 UI 后已接入 shell 在下次提示符同步。
+其他已接入终端在下一次提示符同步策略和本地端口状态；没有加载器的终端不会自动改变。端口不可用时显示“代理端口未就绪，终端代理已暂停”，暂停期间保留原有基线；手动修改的变量不会在重新启动时被覆盖。普通 CLI 子进程只能确认策略写入，不能修改或断言父 shell 已应用；机器结果始终标明 `policy_only: true`、`current_shell_applied: false`。远端 `domino USER@IP shell on/off` 只操作目标用户策略，不会把远端代理应用到调用方终端。UI 支持 `/shell`、`/shell status`、`/shell on`、`/shell off`，同样只改变当前目标策略，退出 UI 后已接入 shell 在下次提示符同步；已经运行的 UI 或其他应用保留启动时继承的环境。
 
 临时显式环境命令继续保留，不等同于持久化策略：
 
@@ -370,7 +408,7 @@ export DOMINO_SHELL_MODE=manual  # 也可只暂停当前 shell 的同步
 
 两个 `env` 命令均设置 `DOMINO_SHELL_MODE=manual`，不修改持久化策略；`--unset` 是清除而不是基线恢复。需要保留/恢复原代理时使用 `shell on/off`。旧环境没有可信的开启前基线，迁移只对精确匹配已识别旧模板的变量值清理或接管，并警告无法恢复未知原值，不据端口相同就清除自定义变量。自定义 `proxy.env` 的原文保存在 `~/.local/share/domino/shell-env.previous`；shell 文件受管理区块之外的用户代码保留。
 
-配置状态不等于连通性，使用 `domino status` 验证实际 HTTPS 出网。已经运行的 IDE、VS Code Server 和其他程序保留原环境；修改父 shell 不会更新它们，必要时保存工作并彻底退出对应父进程后重启。仅再次运行 `code .` 可能复用原进程。macOS 用户服务在退出当前用户后停止；这里不启用需要特权的 TUN，也不接管 DNS 或系统默认路由。
+配置状态不等于连通性，使用 `domino status` 验证代理端口的实际 HTTPS 出网。已经运行的 IDE、VS Code Server 和其他程序保留原环境；修改父 shell 不会更新它们，必要时保存工作并彻底退出对应父进程后重启。仅再次运行 `code .` 可能复用原进程。普通 macOS 用户服务在退出当前用户后停止；显式启用 TUN 时改用特权 LaunchDaemon，接管范围见上文 TUN 接入。
 ## 使用边界：相邻两台电脑，独立部署
 
 每次操作只处理当前电脑和指定目标，不维护整条链路或拓扑。部署后目标电脑直接连接配置中的代理节点，使用自己的独立服务、控制密钥和本地配置。源电脑可以关机；目标电脑的代理和本地管理命令仍可使用。
@@ -851,7 +889,7 @@ HTTP/file providers 会连同缓存资源迁移，并改为目标上的相对路
 | shell 加载区块 | macOS：`~/.zshrc`；Ubuntu / Linux：`~/.bashrc`；不修改 Bash 登录文件 |
 | Linux VS Code 环境入口 | `~/.vscode-server/server-env-setup` |
 
-服务名和目录名统一使用 `domino`。服务以 SSH 用户身份运行，只监听目标回环地址；不开放 LAN 代理，不启用 TUN，不修改系统 DNS/默认路由。新增环境排除 localhost 和常见私网范围；已运行的进程需要自行重启才会继承环境。
+服务名和目录名统一使用 `domino`。默认服务以 SSH 用户身份运行，只监听目标回环地址；不开放 LAN 代理，默认不开 TUN、不修改系统 DNS/默认路由。TUN 需要在目标机显式开启，其权限、排除地址与路由恢复见上文。新增环境排除 localhost 和常见私网范围；已运行的进程需要自行重启才会继承环境。
 
 ### 已有设备升级命名
 
