@@ -67,9 +67,15 @@ def module_files(root):
 
 
 def license_text():
-    path = Path(__file__).resolve().parent.parent / 'LICENSE'
-    if path.is_file():
-        return path.read_bytes()
+    root = Path(__file__).resolve().parent.parent
+    paths = [root / 'LICENSE']
+    if root.name == 'libexec':
+        paths.append(root.parent / 'share/doc/domino/LICENSE')
+    elif root.name == 'domino' and root.parent.name == 'lib':
+        paths.append(root.parent.parent / 'share/doc/domino-proxy/LICENSE')
+    for path in paths:
+        if path.is_file():
+            return path.read_bytes()
     try:
         text = importlib.metadata.distribution('domino-proxy').read_text('licenses/LICENSE')
         if text:

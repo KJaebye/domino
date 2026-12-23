@@ -38,6 +38,27 @@ INSTALLER = (b"import json,sys\nfrom pathlib import Path\ndef subscription_argum
              b'\n'.join(b' ' + line for line in INSTALLER.splitlines()) + b'\n')
 
 
+class LicenseTests(unittest.TestCase):
+    def test_packaged_license_layouts(self):
+        license_bytes = (Path(sync.__file__).resolve().parent.parent / 'LICENSE').read_bytes()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for module, license_path in (
+                ('source/src/domino_cli_sync.py', 'source/LICENSE'),
+                ('runtime/cli/domino_cli_sync.py', 'runtime/LICENSE'),
+                ('brew/libexec/cli/domino_cli_sync.py', 'brew/share/doc/domino/LICENSE'),
+                ('apt/usr/lib/domino/cli/domino_cli_sync.py', 'apt/usr/share/doc/domino-proxy/LICENSE'),
+            ):
+                with self.subTest(module=module):
+                    path = root / license_path
+                    path.parent.mkdir(parents=True)
+                    path.write_bytes(license_bytes)
+                    with patch.object(sync, '__file__', str(root / module)), patch.object(
+                        sync.importlib.metadata, 'distribution', side_effect=sync.importlib.metadata.PackageNotFoundError
+                    ):
+                        self.assertEqual(sync.license_text(), license_bytes)
+
+
 class CLISyncTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='domino-sync-test-')
