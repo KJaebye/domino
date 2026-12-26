@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf16"
 )
 
 func validateInput(definition object, p object) error {
@@ -104,6 +105,9 @@ func (a *app) preview(op string, p object, write bool) (bool, error) {
 		return false, nil
 	}
 	switch op {
+	case "shell.on", "shell.off":
+		enabled, _, e := a.readShellPolicy(strings.TrimPrefix(op, "shell."))
+		return enabled != (op == "shell.on"), e
 	case "service.install", "deployment.apply":
 		path := a.expand(str(p["bundle"]))
 		info, e := os.Lstat(path)
@@ -233,4 +237,26 @@ func (a *app) preview(op string, p object, write bool) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+// Version 1 journals used compact, sorted, ASCII-only JSON. Keep completed
+// writes replayable across a CLI upgrade, including non-ASCII profile names.
+func legacyFingerprint(op, target string, params object) string {
+	b, e := canonical([]any{op, target, "domino", params})
+	if e != nil {
+		return ""
+	}
+	var out strings.Builder
+	for _, r := range string(b) {
+		switch {
+		case r < 127:
+			out.WriteRune(r)
+		case r <= 65535:
+			fmt.Fprintf(&out, "\\u%04x", r)
+		default:
+			hi, lo := utf16.EncodeRune(r)
+			fmt.Fprintf(&out, "\\u%04x\\u%04x", hi, lo)
+		}
+	}
+	return digest([]byte(out.String()))
 }

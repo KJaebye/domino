@@ -37,21 +37,21 @@ func (a *app) policy(command string, args []string) error {
 	return a.locked(func() error { return a.shellPolicy(action, machine) })
 }
 
-func (a *app) shellPolicy(action string, machine bool) error {
+func (a *app) readShellPolicy(action string) (bool, int, error) {
 	root := filepath.Dir(a.data)
 	path := filepath.Join(root, "shell-policy.json")
 	if err := noLinks(root, path); err != nil {
-		return err
+		return false, 0, err
 	}
 	var policy record
 	enabled := false
 	if err := read(path, &policy); err == nil {
 		if len(policy) != 2 || string(policy["version"]) != "1" || string(policy["enabled"]) != "true" && string(policy["enabled"]) != "false" {
-			return errors.New("invalid shell policy")
+			return false, 0, errors.New("invalid shell policy")
 		}
 		enabled = string(policy["enabled"]) == "true"
 	} else if !os.IsNotExist(err) {
-		return err
+		return false, 0, err
 	}
 	var config struct {
 		Port int `json:"mixed-port"`
@@ -60,11 +60,24 @@ func (a *app) shellPolicy(action string, machine bool) error {
 	valid := configErr == nil && config.Port >= 1024 && config.Port <= 65535
 	if action != "status" {
 		if configErr != nil {
-			return configErr
+			return false, 0, configErr
 		}
 		if action == "on" && !valid {
-			return errors.New("invalid proxy port")
+			return false, 0, errors.New("invalid proxy port")
 		}
+	}
+	if !valid {
+		config.Port = 0
+	}
+	return enabled, config.Port, nil
+}
+func (a *app) shellPolicy(action string, machine bool) error {
+	enabled, port, err := a.readShellPolicy(action)
+	if err != nil {
+		return err
+	}
+	if action != "status" {
+		path := filepath.Join(filepath.Dir(a.data), "shell-policy.json")
 		if enabled != (action == "on") {
 			enabled = action == "on"
 			data, _ := json.Marshal(object{"version": 1, "enabled": enabled})
@@ -81,8 +94,8 @@ func (a *app) shellPolicy(action string, machine bool) error {
 
 	if enabled {
 		fmt.Println(a.tr("Terminal proxy enabled", "终端代理策略已开启"))
-		if valid {
-			fmt.Printf("  http://127.0.0.1:%d\n", config.Port)
+		if port != 0 {
+			fmt.Printf("  http://127.0.0.1:%d\n", port)
 		}
 	} else {
 		fmt.Println(a.tr("Terminal proxy disabled", "终端代理策略已关闭"))

@@ -189,6 +189,9 @@ func (a *app) run(args []string) error {
 		}
 		return nil
 	}
+	if !a.machine && reservedCommand(args[0]) {
+		return errUsage
+	}
 	if args[0] == "completion" && len(args) >= 3 && args[1] == "--query" && args[2] == "--" {
 		mode, values := a.complete(args[3:])
 		fmt.Println(mode)
@@ -336,6 +339,9 @@ func (a *app) run(args []string) error {
 		return a.subscriptionCommand(command, rest)
 	case "list":
 		if len(rest) > 0 {
+			if _, pos, e := arguments(rest, "json refresh-usage", "import-current"); e != nil || len(pos) > 0 {
+				return errUsage
+			}
 			return a.configFlags(rest)
 		}
 		return a.list(false)

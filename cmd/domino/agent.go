@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type protocol struct {
@@ -30,24 +31,37 @@ func protocolInfo() protocol {
 	}
 	return spec
 }
+func (a *app) runtimeAvailable() bool {
+	for _, path := range []string{filepath.Join(a.data, "config.json"), filepath.Join(filepath.Dir(a.data), "mihomo")} {
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+	}
+	return true
+}
+func agentPlatform(definition object) bool {
+	for _, platform := range sequence(definition["platforms"]) {
+		if platform == runtime.GOOS {
+			return true
+		}
+	}
+	return false
+}
 func (a *app) capabilities(spec protocol) object {
-	_, conf := os.Stat(filepath.Join(a.data, "config.json"))
-	_, core := os.Stat(filepath.Join(filepath.Dir(a.data), "mihomo"))
-	installed := conf == nil && core == nil
+	installed := a.runtimeAvailable()
 	operations := []object{}
 	for _, name := range names(spec.Operations) {
 		op := spec.Operations[name]
-		supported := false
-		for _, platform := range sequence(op["platforms"]) {
-			if platform == runtime.GOOS {
-				supported = true
-			}
+		supported := agentPlatform(op)
+		if op["write"] == true {
+			op["dry_run_result"] = object{"type": "object", "properties": object{"operation": object{"type": "string", "minLength": 1}, "dry_run": object{"type": "boolean"}, "would_change": object{"type": "boolean"}}, "required": []string{"operation", "would_change", "dry_run"}, "additionalProperties": true}
 		}
 		op["operation"], op["available"] = name, supported && (installed || op["requires_installation"] != true)
 		op["invocation"] = []string{"domino", "--output", "json", "--input", "-", "call", name}
 		operations = append(operations, op)
 	}
-	return object{"protocol_versions": []int{1}, "application_version": version, "result_envelope": spec.Result, "platform": runtime.GOOS, "client": "domino", "installed": installed, "operations": operations, "effects": []string{"none", "applied", "rolled_back", "unknown"}, "controls": object{"input": "stdin or private JSON file", "if_revision": "sha256", "request_id": "1-200 characters", "dry_run": true}}
+	return object{"availability_scope": "platform and installation support; controller reachability and authorization are checked when executing", "revision_scope": "managed configuration and manual runtime selections", "protocol_versions": []int{1}, "application_version": version, "result_envelope": spec.Result, "platform": runtime.GOOS, "client": "domino", "installed": installed, "operations": operations, "effects": []string{"none", "applied", "rolled_back", "unknown"}, "controls": object{"input": "stdin or private JSON file", "if_revision": "sha256", "request_id": "1-200 characters", "dry_run": true}}
 }
 func (a *app) revision() string {
 	hash := sha256.New()
@@ -96,6 +110,9 @@ func machineArgs(args []string) (options, []string, error) {
 			}
 			flags[key[2:]] = value
 		case "--dry-run", "--non-interactive":
+			if inline {
+				return nil, nil, errUsage
+			}
 			flags[key[2:]] = "yes"
 		default:
 			rest = append(rest, word)
@@ -106,6 +123,9 @@ func machineArgs(args []string) (options, []string, error) {
 	}
 	return flags, rest, nil
 }
+
+var invalidInputFile = errors.New("expected private JSON input")
+
 func agentInput(path string) (object, error) {
 	if path == "" {
 		return object{}, nil
@@ -114,13 +134,16 @@ func agentInput(path string) (object, error) {
 	if path != "-" {
 		info, err := os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-			return nil, errors.New("expected private JSON input")
+			return nil, invalidInputFile
 		}
 		f, err = os.Open(path)
 		if err != nil {
 			return nil, err
 		}
 		defer f.Close()
+		if opened, e := f.Stat(); e != nil || !os.SameFile(info, opened) || opened.Mode().Perm()&0077 != 0 {
+			return nil, invalidInputFile
+		}
 	}
 	b, err := io.ReadAll(io.LimitReader(f, 1048577))
 	var input object
@@ -131,7 +154,53 @@ func agentInput(path string) (object, error) {
 }
 
 func translateAgent(args []string, p object) (string, error) {
+	if len(args) == 0 {
+		return "", errUsage
+	}
 	cmd := args[0]
+	if cmd == "configs" {
+		if len(args) == 1 {
+			return "configs.list", nil
+		}
+		if !strings.HasPrefix(args[1], "-") {
+			switch args[1] {
+			case "list", "add", "remove", "rename", "switch", "update", "set-url":
+				return translateAgent(args[1:], p)
+			}
+			return "", errUsage
+		}
+		flags, rest, e := arguments(args[1:], "update-all json batch", "add update use remove rename set-url url new-name")
+		if e != nil || len(rest) > 0 {
+			return "", errUsage
+		}
+		op := ""
+		for _, key := range strings.Fields("add update use remove rename set-url update-all") {
+			if v := flags[key]; v != "" {
+				if op != "" {
+					return "", errUsage
+				}
+				if key == "update-all" {
+					op = "update_all"
+					continue
+				}
+				p["name"] = v
+				op = key
+				if op == "use" {
+					op = "switch"
+				}
+			}
+		}
+		if flags["url"] != "" {
+			p["url"] = flags["url"]
+		}
+		if flags["new-name"] != "" {
+			p["new_name"] = flags["new-name"]
+		}
+		if op == "" {
+			op = "list"
+		}
+		return "configs." + op, nil
+	}
 	if cmd == "call" && len(args) == 2 {
 		return args[1], nil
 	}
@@ -170,7 +239,20 @@ func translateAgent(args []string, p object) (string, error) {
 			p[k] = v
 		}
 	}
-	if len(values) > 2 {
+	if opts["all"] != "" && ((cmd != "connections" && cmd != "test" && cmd != "delay") || opts["close"] != "") {
+		return "", errUsage
+	}
+	max := 0
+	switch cmd {
+	case "add", "switch", "update", "remove", "set-url", "log", "test", "delay", "shell", "proxy", "tun":
+		max = 1
+	case "rename", "rules":
+		max = 2
+	}
+	if cmd == "rules" && (len(values) == 1 || len(values) == 2 && values[0] != "add" && values[0] != "remove") {
+		return "", errUsage
+	}
+	if len(values) > max {
 		return "", errUsage
 	}
 	first := ""
@@ -207,7 +289,10 @@ func translateAgent(args []string, p object) (string, error) {
 		return "nodes.list", nil
 	case "select":
 		return "nodes.select", nil
-	case "mode", "log", "log-level":
+	case "mode", "log":
+		if first != "" && p["value"] != nil {
+			return "", errUsage
+		}
 		if cmd == "log" {
 			cmd = "log-level"
 		}
@@ -249,6 +334,9 @@ func translateAgent(args []string, p object) (string, error) {
 	case "logs":
 		return "logs.read", nil
 	case "test", "delay":
+		if opts["all"] != "" && (first != "" || p["config"] != nil || p["node"] != nil || p["group"] != nil) {
+			return "", errUsage
+		}
 		if first != "" && first != "all" {
 			p["name"] = first
 		}
@@ -438,13 +526,24 @@ func (a *app) runOperation(op string, p object) (any, error) {
 	return result, nil
 }
 func (a *app) store() string { return filepath.Join(a.home, ".local/state/domino/operations") }
+func (a *app) safeJournal() error {
+	root := a.store()
+	return noLinks(filepath.Join(a.home, ".local"), filepath.Dir(filepath.Dir(root)), filepath.Dir(root), root, filepath.Join(root, "requests"))
+}
 func (a *app) operationHistory(op string, p object) (any, error) {
+	if e := a.safeJournal(); e != nil {
+		return nil, e
+	}
 	root := a.store()
 	if op == "operations.get" {
 		id := str(p["id"])
 		if key := str(p["request_id"]); key != "" {
 			var ref record
-			if err := read(filepath.Join(root, "requests", digest([]byte(key))+".json"), &ref); err != nil {
+			path := filepath.Join(root, "requests", digest([]byte(key))+".json")
+			if err := noLinks(path); err != nil {
+				return nil, err
+			}
+			if err := read(path, &ref); err != nil {
 				return nil, err
 			}
 			id = ref.text("operation_id")
@@ -453,7 +552,14 @@ func (a *app) operationHistory(op string, p object) (any, error) {
 			return nil, errUsage
 		}
 		var result object
-		err := read(filepath.Join(root, id+".json"), &result)
+		path := filepath.Join(root, id+".json")
+		if e := noLinks(path); e != nil {
+			return nil, e
+		}
+		err := read(path, &result)
+		if err == nil && (result["operation_id"] != id || result["schema_version"] != float64(1)) {
+			return nil, errUsage
+		}
 		return result, err
 	}
 	items := []object{}
@@ -494,7 +600,14 @@ func (a *app) agent(args []string) int {
 	}
 	doc := object{"schema_version": 1, "operation": nil, "target": "localhost", "operation_id": id, "revision": nil, "client": "domino", "ok": false, "changed": false, "effect": "none", "replayed": false, "data": nil, "error": nil}
 	fail := func(code string, status int) int {
-		doc["error"] = object{"code": code, "message": code, "retryable": status == 5}
+		issue := object{"code": code, "message": code, "retryable": status == 5}
+		if code == "REVISION_CONFLICT" {
+			issue["details"] = object{"current_revision": doc["revision"]}
+		}
+		if code == "OPERATION_UNCERTAIN" {
+			issue["details"] = object{"operation_id": doc["operation_id"]}
+		}
+		doc["error"] = issue
 		output(doc)
 		return status
 	}
@@ -508,9 +621,18 @@ func (a *app) agent(args []string) int {
 	if opts["protocol-version"] != "" && opts["protocol-version"] != "1" {
 		return fail("UNSUPPORTED_PROTOCOL", 2)
 	}
-	p, err := agentInput(opts["input"])
-	if err != nil {
-		return fail("INVALID_INPUT", 2)
+	if utf8.RuneCountInString(opts["request-id"]) > 200 {
+		return fail("INVALID_ARGUMENT", 2)
+	}
+	for _, arg := range rest {
+		if arg == "-h" || arg == "--help" || arg == "--version" {
+			rest = []string{"capabilities"}
+			break
+		}
+	}
+	p := object{}
+	if reservedCommand(rest[0]) {
+		return fail("INVALID_ARGUMENT", 2)
 	}
 	target := ""
 	if len(rest) == 3 && rest[0] == "call" {
@@ -530,10 +652,31 @@ func (a *app) agent(args []string) int {
 	}
 	op, err := translateAgent(rest, p)
 	definition := protocolInfo().Operations[op]
-	if err != nil || definition == nil {
+	if err != nil {
+		return fail("INVALID_ARGUMENT", 2)
+	}
+	if definition == nil {
+		if rest[0] == "call" {
+			return fail("UNSUPPORTED_OPERATION", 3)
+		}
 		return fail("INVALID_ARGUMENT", 2)
 	}
 	doc["operation"] = op
+	input, e := agentInput(a.expand(opts["input"]))
+	if errors.Is(e, invalidInputFile) {
+		return fail("INVALID_INPUT_FILE", 2)
+	}
+	if e != nil {
+		return fail("INVALID_INPUT", 2)
+	}
+	for k, v := range input {
+		p[k] = v
+	}
+	for _, field := range sequence(mapping(definition["parameters"])["required"]) {
+		if _, ok := p[str(field)]; !ok {
+			return fail("MISSING_ARGUMENT", 2)
+		}
+	}
 	if validateInput(definition, p) != nil {
 		return fail("INVALID_ARGUMENT", 2)
 	}
@@ -542,6 +685,9 @@ func (a *app) agent(args []string) int {
 	}
 	if remoteHost.target != "" {
 		result, status, e := a.remoteOperation(remoteHost, op, opts, p)
+		if errors.Is(e, invalidRemoteResponse) {
+			return fail("INVALID_REMOTE_RESPONSE", 5)
+		}
 		if e != nil {
 			return fail("REMOTE_OPERATION_FAILED", 5)
 		}
@@ -549,27 +695,37 @@ func (a *app) agent(args []string) int {
 		output(result)
 		return status
 	}
+	if !agentPlatform(definition) {
+		return fail("UNSUPPORTED_PLATFORM", 3)
+	}
+	if definition["requires_installation"] == true && !a.runtimeAvailable() {
+		return fail("NOT_INSTALLED", 3)
+	}
 	write := definition["write"] == true
+	if !write && (opts["dry-run"] != "" || opts["if-revision"] != "" || opts["request-id"] != "") {
+		return fail("INVALID_ARGUMENT", 2)
+	}
 	if write && opts["dry-run"] == "" {
+		if a.safeJournal() != nil || noLinks(filepath.Join(a.home, ".local/share")) != nil {
+			return fail("UNSAFE_STORAGE", 3)
+		}
 		if err = os.MkdirAll(filepath.Join(a.home, ".local/share"), 0700); err != nil {
 			return fail("UNSAFE_STORAGE", 3)
 		}
 	}
 	status := 0
+	failureCode := "OPERATION_FAILED"
 	run := func() error {
 		rev := a.revision()
 		doc["revision"] = rev
 		params := p
-		if op == "deployment.apply" {
+		if op == "deployment.apply" || op == "service.install" {
 			params = object{"bundle_sha256": p["bundle_sha256"]}
 		}
 		fingerprint, _ := canonical(object{"operation": op, "parameters": params})
 		fingerprintHash := digest(fingerprint)
 		key := opts["request-id"]
-		if len(key) > 200 {
-			status = 2
-			return errUsage
-		}
+
 		if key == "" {
 			key = id
 		}
@@ -578,17 +734,35 @@ func (a *app) agent(args []string) int {
 		path := filepath.Join(root, id+".json")
 		if write && opts["dry-run"] == "" {
 			if noLinks(root, filepath.Dir(root), filepath.Dir(ref), ref) != nil {
+				failureCode = "UNSAFE_STORAGE"
 				return errors.New("invalid storage")
 			}
 			var prior record
 			if err := read(ref, &prior); err == nil {
 				var stored struct {
 					Fingerprint string
+					State       string
+					OperationID string `json:"operation_id"`
 					Result      object
 					Exit        int `json:"exit_code"`
 				}
 				previous := prior.text("operation_id")
-				if !identifier.MatchString(previous) || read(filepath.Join(root, previous+".json"), &stored) != nil || stored.Fingerprint != fingerprintHash || stored.Result == nil {
+				file := filepath.Join(root, previous+".json")
+				if !identifier.MatchString(previous) || noLinks(file) != nil || read(file, &stored) != nil || stored.OperationID != previous {
+					failureCode = "INVALID_OPERATION_RECORD"
+					status = 1
+					return errUsage
+				}
+				if stored.Fingerprint != fingerprintHash && stored.Fingerprint != legacyFingerprint(op, "localhost", params) {
+					failureCode = "REQUEST_CONFLICT"
+					status = 6
+					return errUsage
+				}
+				if stored.State != "complete" || stored.Result == nil {
+					doc["operation_id"] = previous
+					doc["changed"] = nil
+					doc["effect"] = "unknown"
+					failureCode = "OPERATION_UNCERTAIN"
 					status = 6
 					return errUsage
 				}
@@ -601,8 +775,16 @@ func (a *app) agent(args []string) int {
 			}
 		}
 		if opts["if-revision"] != "" && opts["if-revision"] != rev {
+			failureCode = "REVISION_CONFLICT"
 			status = 6
 			return errUsage
+		}
+		if strings.HasPrefix(op, "shell.") {
+			if _, _, e := a.readShellPolicy(strings.TrimPrefix(op, "shell.")); e != nil {
+				status = 3
+				failureCode = "SHELL_POLICY_INVALID"
+				return e
+			}
 		}
 		if opts["dry-run"] != "" {
 			change, e := a.preview(op, p, write)
@@ -610,7 +792,12 @@ func (a *app) agent(args []string) int {
 				status = 3
 				return e
 			}
-			doc["data"] = object{"operation": op, "would_change": change, "dry_run": true}
+			plan := object{"operation": op, "would_change": change, "dry_run": true}
+			if strings.HasPrefix(op, "shell.") {
+				plan["current_shell_applied"] = false
+				plan["policy_only"] = true
+			}
+			doc["data"] = plan
 			doc["ok"] = true
 			return nil
 		}
@@ -626,7 +813,11 @@ func (a *app) agent(args []string) int {
 		data, err := a.runOperation(op, p)
 		if err != nil {
 			status = 3
-			doc["error"] = object{"code": "OPERATION_FAILED", "message": "Operation failed", "retryable": false}
+			code := "OPERATION_FAILED"
+			if strings.HasPrefix(op, "operations.") && os.IsNotExist(err) {
+				code = "OPERATION_NOT_FOUND"
+			}
+			doc["error"] = object{"code": code, "message": "Operation failed", "retryable": false}
 			if write {
 				doc["effect"] = "unknown"
 				doc["changed"] = nil
@@ -657,13 +848,10 @@ func (a *app) agent(args []string) int {
 		err = run()
 	}
 	if err != nil {
-		if status == 6 {
-			return fail("REVISION_OR_REQUEST_CONFLICT", 6)
+		if status == 0 {
+			status = 3
 		}
-		if status == 2 {
-			return fail("INVALID_ARGUMENT", 2)
-		}
-		return fail("OPERATION_FAILED", 3)
+		return fail(failureCode, status)
 	}
 	output(doc)
 	return status

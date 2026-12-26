@@ -85,6 +85,15 @@ func confirm(prompt string, opts options) error {
 	return nil
 }
 
+// Removed command names remain reserved so a typo cannot dispatch to SSH.
+func reservedCommand(word string) bool {
+	switch word {
+	case "clients", "source", "subs", "log-level":
+		return true
+	}
+	return false
+}
+
 func isCommand(word string) bool {
 	switch word {
 	case "lang", "language", "upgrade", "catch", "deploy", "plan", "status", "scan", "doctor", "nodes", "select", "start", "stop", "restart", "logs", "mode", "log", "log-level", "test", "delay", "connections", "traffic", "rules", "providers", "tun", "shell", "ui", "env", "completion", "rollback", "uninstall", "export", "list", "add", "switch", "update", "remove", "rename", "set-url", "configs", "proxy", "init", "install", "call", "capabilities":

@@ -119,15 +119,11 @@ func (a *app) remoteCommand(target string, args []string) error {
 		return a.deploy(r, action, args[1:])
 	}
 
-	executable := `"$HOME/.local/share/domino/cli/domino"`
-	if action == "scan" {
-		dir, cleanup, e := r.stageCLI()
-		if e != nil {
-			return e
-		}
-		defer cleanup()
-		executable = quote(filepath.Join(dir, "domino"))
+	executable, _, cleanup, e := r.commandCLI(action == "scan" || action == "catch" || action == "init" || action == "install")
+	if e != nil {
+		return e
 	}
+	defer cleanup()
 	var words []string
 	interactive := term.IsTerminal(0) && term.IsTerminal(1)
 	for _, arg := range args {
@@ -150,7 +146,7 @@ func (a *app) remoteCommand(target string, args []string) error {
 		}
 		return r.ssh("exec sh -s", strings.NewReader(script+"\n"), os.Stdout, false)
 	}
-	e := r.ssh(script, os.Stdin, os.Stdout, interactive)
+	e = r.ssh(script, os.Stdin, os.Stdout, interactive)
 	var exit *exec.ExitError
 	if action == "scan" && errors.As(e, &exit) && exit.ExitCode() == 3 {
 		return errScanUnchecked
@@ -319,6 +315,31 @@ func (a *app) deploymentSource(batch bool) (string, error) {
 	return sources[0], nil
 }
 
+// Probe before dispatch so a failed write never triggers a second attempt.
+// Fresh targets and older installations run a private copy for this command.
+func (r remote) commandCLI(force bool) (string, string, func(), error) {
+	const installed = `"$HOME/.local/share/domino/cli/domino"`
+	if !force {
+		var out bytes.Buffer
+		probe := `cli=` + installed + `; if test -x "$cli"; then
+ case "$(od -An -tx1 -N4 "$cli" | tr -d '[:space:]')" in
+ 7f454c46|cffaedfe|feedfacf|cafebabe) "$cli" --version ;;
+ esac
+ fi`
+		if e := r.ssh(probe, nil, &out, false); e != nil {
+			return "", "", nil, e
+		}
+		if strings.TrimSpace(out.String()) == version {
+			return installed, "", func() {}, nil
+		}
+	}
+	dir, cleanup, e := r.stageCLI()
+	if e != nil {
+		return "", "", nil, e
+	}
+	return quote(filepath.Join(dir, "domino")), dir, cleanup, nil
+}
+
 // A scan must also work on a fresh target and must not depend on a
 // potentially older installation. Stage a private, matching executable.
 func (r remote) stageCLI() (string, func(), error) {
@@ -354,7 +375,8 @@ func (r remote) stageCLI() (string, func(), error) {
 		cleanup()
 		return "", nil, e
 	}
-	dir := strings.TrimSpace(location.String())
+	lines := strings.Split(strings.TrimSpace(location.String()), "\n")
+	dir := lines[len(lines)-1]
 	if !filepath.IsAbs(dir) || filepath.Base(dir) != stage {
 		cleanup()
 		return "", nil, errUsage
@@ -364,41 +386,37 @@ func (r remote) stageCLI() (string, func(), error) {
 
 func (a *app) remoteOperation(r remote, op string, flags options, params object) (object, int, error) {
 	r.flags = append(r.flags, "-o", "BatchMode=yes")
-	exe := `"$HOME/.local/share/domino/cli/domino"`
-	if op == "deployment.apply" || op == "service.install" || op == "source.list" || op == "source.inspect" {
-		dir, cleanup, e := r.stageCLI()
+	exe, dir, cleanup, e := r.commandCLI(op == "deployment.apply" || op == "service.install" || op == "source.list" || op == "source.inspect")
+	if e != nil {
+		return nil, 5, e
+	}
+	defer cleanup()
+	if op == "deployment.apply" {
+		local := a.expand(str(params["bundle"]))
+		info, e := os.Lstat(local)
+		if e != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+			return nil, 3, errUsage
+		}
+		hash, e := fileHash(local)
+		if e != nil || hash != params["bundle_sha256"] {
+			return nil, 3, errUsage
+		}
+		bundle, e := os.Open(local)
 		if e != nil {
+			return nil, 3, e
+		}
+		defer bundle.Close()
+		dest := filepath.Join(dir, "bundle.tar.gz")
+		if e = r.ssh("umask 077; cat > "+quote(dest), bundle, io.Discard, false); e != nil {
 			return nil, 5, e
 		}
-		defer cleanup()
-		exe = quote(filepath.Join(dir, "domino"))
-		if op == "deployment.apply" {
-			local := a.expand(str(params["bundle"]))
-			info, e := os.Lstat(local)
-			if e != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-				return nil, 3, errUsage
-			}
-			hash, e := fileHash(local)
-			if e != nil || hash != params["bundle_sha256"] {
-				return nil, 3, errUsage
-			}
-			bundle, e := os.Open(local)
-			if e != nil {
-				return nil, 3, e
-			}
-			defer bundle.Close()
-			dest := filepath.Join(dir, "bundle.tar.gz")
-			if e = r.ssh("umask 077; cat > "+quote(dest), bundle, io.Discard, false); e != nil {
-				return nil, 5, e
-			}
-			params["bundle"] = dest
-		}
+		params["bundle"] = dest
 	}
 	payload, e := json.Marshal(params)
 	if e != nil {
 		return nil, 2, e
 	}
-	script := "exec " + exe + " --output json --input -"
+	script := exe + " --output json --input -"
 	for _, key := range []string{"protocol-version", "request-id", "if-revision"} {
 		if flags[key] != "" {
 			script += " --" + key + " " + quote(flags[key])
@@ -408,7 +426,13 @@ func (a *app) remoteOperation(r remote, op string, flags options, params object)
 		script += " --dry-run"
 	}
 	var out bytes.Buffer
-	e = r.ssh(script+" call "+quote(op), bytes.NewReader(payload), &out, false)
+	nonce, e := token()
+	if e != nil {
+		return nil, 5, e
+	}
+	marker := "DOMINO_RPC_" + nonce
+	framed := "printf '\\n%s\\n' " + marker + "; " + script + " call " + quote(op) + "; rc=$?; printf '\\n%s\\n' " + marker + "; exit $rc"
+	e = r.ssh(framed, bytes.NewReader(payload), &out, false)
 	status := 0
 	if e != nil {
 		var exit *exec.ExitError
@@ -417,9 +441,26 @@ func (a *app) remoteOperation(r remote, op string, flags options, params object)
 		}
 		status = exit.ExitCode()
 	}
-	var result object
-	if json.Unmarshal(out.Bytes(), &result) != nil || result == nil || result["operation"] != op {
-		return nil, 5, errors.New("invalid remote reply")
+	result, e := decodeRemote(out.Bytes(), marker, op, status)
+	if e != nil {
+		return nil, 5, e
 	}
 	return result, status, nil
+}
+
+var invalidRemoteResponse = errors.New("invalid remote reply")
+
+func decodeRemote(raw []byte, marker, op string, status int) (object, error) {
+	parts := bytes.Split(raw, []byte("\n"+marker+"\n"))
+	if len(parts) != 3 {
+		return nil, invalidRemoteResponse
+	}
+	var result object
+	if json.Unmarshal(parts[1], &result) != nil || result["operation"] != op || result["client"] != "domino" || result["ok"] != (status == 0) || !identifier.MatchString(str(result["operation_id"])) || (result["error"] == nil) != (status == 0) {
+		return nil, invalidRemoteResponse
+	}
+	if validateInput(object{"parameters": protocolInfo().Result}, result) != nil {
+		return nil, invalidRemoteResponse
+	}
+	return result, nil
 }
