@@ -37,8 +37,17 @@ func (a *app) service() service {
 }
 func (s service) state() (bool, bool) {
 	if runtime.GOOS == "linux" {
-		_, active := query("systemctl", "is-active", "--quiet", s.label)
-		_, enabled := query("systemctl", "is-enabled", "--quiet", s.label)
+		// A non-interactive SSH session or minimal Agent environment can
+		// lack /usr/bin in PATH even while the system service is running.
+		ctl := "systemctl"
+		for _, candidate := range []string{"/usr/bin/systemctl", "/bin/systemctl"} {
+			if info, e := os.Stat(candidate); e == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
+				ctl = candidate
+				break
+			}
+		}
+		_, active := query(ctl, "is-active", "--quiet", s.label)
+		_, enabled := query(ctl, "is-enabled", "--quiet", s.label)
 		return active, enabled
 	}
 	live, ok := query("/bin/launchctl", "print", s.domain+"/"+s.label)

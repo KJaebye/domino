@@ -32,7 +32,11 @@ func TestForwardAndReap(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestForwardAndReap$")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestForwardAndReap$")
 	cmd.Dir = t.TempDir()
 	cmd.Env = []string{"DOMINO_LAUNCHER_FIXTURE=child"}
 	if e := cmd.Start(); e != nil {

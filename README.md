@@ -34,7 +34,7 @@ make build
 ./build/domino --help
 ```
 
-若只需管理远端，可直接使用 `./build/domino`。跨平台部署前运行 `make cross`，将目标平台的 CLI 保留在当前二进制旁边。
+若只需管理远端，可直接使用 `./build/domino`。要从安装后的机器继续跨平台部署，请运行 `make package`，校验并解压 `build/packages/` 中与本机匹配的压缩包，在解压目录运行 `./install.sh`。请保留 `domino-targets/`，它包含另外三个平台的 CLI 和校验清单。
 
 需要在本机安装服务时，运行 `./install.sh` 或 `./build/domino init`。它会安装 Mihomo、生成服务和终端配置。已有安装建议先备份，并在隔离环境验证迁移。首次访问局域网时，请允许 Domino 的本地网络权限。macOS 默认接入 Zsh，Ubuntu 默认接入 Bash。重开终端后可使用 `domino` 及 Tab 补全。
 
@@ -72,7 +72,7 @@ domino user@192.168.1.10 ui         # 交互管理这台电脑
 
 SSH 别名同样可用：`domino my-server deploy`。仅部署远端时，使用本地构建的 Go 命令即可，无需先安装本机代理服务；更多选项见 [安装与部署](docs/USAGE.md#开始使用)。
 
-部署包携带匹配目标系统和架构的原生 CLI。跨平台部署前请运行 `make cross`。部署后可以用 `domino my-server status --json` 核对运行版本。
+完整安装包会自动选择目标系统和架构的原生 CLI。直接从源码目录使用 `./build/domino` 时，可先运行 `make cross` 并保留同目录的目标二进制。部署后可以用 `domino my-server status --json` 核对运行版本。
 
 远程部署完成后自动接通目标机的 GNOME 系统代理，无需另跑 `domino start`；终端代理策略保持独立。
 

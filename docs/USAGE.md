@@ -427,7 +427,7 @@ Domino 不自动降级为依赖源电脑的 SSH 转发。本机代理出网正�
 
 ## 开始使用
 
-源电脑需要 OpenSSH 客户端。跨平台部署先运行 `make cross`，将目标平台的二进制文件保留在本机 CLI 旁。Linux 目标需要 SSH 服务、tar、systemd 和具备 sudo 权限的普通用户。
+源电脑需要 OpenSSH 客户端。使用完整压缩包时，请将 `domino-targets/` 保留在 CLI 旁。安装和部署会一起复制其他平台的 CLI，因此目标机器也能继续跨平台部署。若直接从源码目录运行 `./build/domino`，可先执行 `make cross` 并保留同目录的目标二进制。Linux 目标需要 SSH 服务、tar、systemd 和具备 sudo 权限的普通用户。
 
 交互界面内置于 CLI。可以直接从源码目录运行。
 

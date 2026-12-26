@@ -201,7 +201,7 @@ func (a *app) stage(root string, opts options) error {
 	if err := checkArch(filepath.Join(root, "mihomo"), runtime.GOOS, runtime.GOARCH); err != nil {
 		return err
 	}
-	if err := cliBinary(filepath.Join(root, "cli/domino"), runtime.GOOS, runtime.GOARCH); err != nil {
+	if err := stageCLIs(filepath.Join(root, "cli")); err != nil {
 		return err
 	}
 	for _, name := range []string{"completion.bash", "completion.zsh"} {

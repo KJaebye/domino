@@ -15,6 +15,8 @@ make package
 (cd build/packages && shasum -a 256 -c SHA256SUMS)
 ```
 
+`make package` 会解包验证四个平台的 CLI、架构和 SHA-256 清单，测试跨平台导出和损坏文件拒绝逻辑。包内清单用于发现文件损坏和混用。分发时仍需从可信渠道核对整个压缩包的校验和。
+
 集成测试使用显式提供的、经过校验的 Mihomo 可执行文件。准备方法见 [CI](.github/workflows/verify.yml)。完整终端测试需要 Bash 和 Zsh，竞态检测需要平台编译工具。未设置内核路径时会跳过相关用例。
 
 macOS 可用 `DOMINO_TEST_LAUNCHD=1` 启用临时 LaunchAgent 测试。默认用回环地址验证转发。需要本机私网 DIRECT 对照时，传入 `DOMINO_TEST_LAN_IP="$(ipconfig getifaddr en0)"`。测试会为 Domino LAN Test 注册独立临时应用，启动系统 nc 监听该地址的随机端口，比较直连、独立内核和两次启动结果，退出时注销并清理。首次访问可能触发网络授权。不要同时设置 `DOMINO_TEST_LAN_URL`。如需自行提供受控 HTTP 服务，可在独立终端运行 `go run cmd/domino/testdata/lan.go "$(ipconfig getifaddr en0)"`，将打印的地址作为 `DOMINO_TEST_LAN_URL` 传给验证进程。仅在 en0 为本机私网接口时使用该示例。服务仅对本机的随机路径返回 204，15 分钟后退出。

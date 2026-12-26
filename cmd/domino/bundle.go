@@ -167,10 +167,20 @@ func checkArch(path, system, arch string) error {
 	}
 	return fmt.Errorf("expected %s/%s executable", system, arch)
 }
-func cliBinary(dst, system, arch string) error {
-	path, err := os.Executable()
+func cliBinary(dst, system, arch string, full bool) error {
+	if system != "darwin" && system != "linux" || arch != "amd64" && arch != "arm64" {
+		return errUsage
+	}
+	path, err := runningCLI()
 	if err != nil {
 		return err
+	}
+	set, err := readPlatformSet(path, runtime.GOOS+"-"+runtime.GOARCH)
+	if err != nil {
+		return err
+	}
+	if set != nil {
+		return set.copyTo(dst, system+"-"+arch, full)
 	}
 	if system == runtime.GOOS && arch == runtime.GOARCH {
 		return copyFile(path, dst, 0700)
@@ -372,7 +382,7 @@ func (a *app) prepareFrozenBundle(root, system, arch string, opts options, froze
 	if err = a.obtainCore(opts, filepath.Join(root, "mihomo"), system, arch); err != nil {
 		return err
 	}
-	if err = cliBinary(filepath.Join(root, "cli/domino"), system, arch); err != nil {
+	if err = cliBinary(filepath.Join(root, "cli/domino"), system, arch, true); err != nil {
 		return err
 	}
 	if system == runtime.GOOS && arch == runtime.GOARCH {

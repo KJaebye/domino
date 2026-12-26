@@ -119,7 +119,7 @@ func (a *app) remoteCommand(target string, args []string) error {
 		return a.deploy(r, action, args[1:])
 	}
 
-	executable, _, cleanup, e := r.commandCLI(action == "scan" || action == "catch" || action == "init" || action == "install")
+	executable, _, cleanup, e := r.commandCLI(action == "scan", action == "catch" || action == "init" || action == "install")
 	if e != nil {
 		return e
 	}
@@ -317,9 +317,9 @@ func (a *app) deploymentSource(batch bool) (string, error) {
 
 // Probe before dispatch so a failed write never triggers a second attempt.
 // Fresh targets and older installations run a private copy for this command.
-func (r remote) commandCLI(force bool) (string, string, func(), error) {
+func (r remote) commandCLI(force, install bool) (string, string, func(), error) {
 	const installed = `"$HOME/.local/share/domino/cli/domino"`
-	if !force {
+	if !force && !install {
 		var out bytes.Buffer
 		probe := `cli=` + installed + `; if test -x "$cli"; then
  case "$(od -An -tx1 -N4 "$cli" | tr -d '[:space:]')" in
@@ -333,7 +333,7 @@ func (r remote) commandCLI(force bool) (string, string, func(), error) {
 			return installed, "", func() {}, nil
 		}
 	}
-	dir, cleanup, e := r.stageCLI()
+	dir, cleanup, e := r.stageCLI(install)
 	if e != nil {
 		return "", "", nil, e
 	}
@@ -342,7 +342,7 @@ func (r remote) commandCLI(force bool) (string, string, func(), error) {
 
 // A scan must also work on a fresh target and must not depend on a
 // potentially older installation. Stage a private, matching executable.
-func (r remote) stageCLI() (string, func(), error) {
+func (r remote) stageCLI(install bool) (string, func(), error) {
 	system, arch, e := r.inspect()
 	if e != nil {
 		return "", nil, e
@@ -352,11 +352,27 @@ func (r remote) stageCLI() (string, func(), error) {
 		return "", nil, e
 	}
 	defer os.RemoveAll(work)
-	binary := filepath.Join(work, "domino")
-	if e = cliBinary(binary, system, arch); e != nil {
+	root := filepath.Join(work, "cli")
+	binary := filepath.Join(root, "domino")
+	if e = cliBinary(binary, system, arch, install); e != nil {
 		return "", nil, e
 	}
-	f, e := os.Open(binary)
+	transfer := binary
+	receive := "cat > domino && chmod 700 domino"
+	cleanupTargets := ""
+	if _, statErr := os.Stat(filepath.Join(root, "domino-targets")); statErr == nil {
+		transfer = filepath.Join(work, "cli.tar.gz")
+		if e = pack(root, transfer); e != nil {
+			return "", nil, e
+		}
+		receive = "tar -xzf - && chmod 700 domino"
+		cleanupTargets = "rm -f domino-targets/SHA256SUMS"
+		for _, key := range cliPlatforms {
+			cleanupTargets += " domino-targets/domino-" + key
+		}
+		cleanupTargets += "; rmdir domino-targets 2>/dev/null || :; "
+	}
+	f, e := os.Open(transfer)
 	if e != nil {
 		return "", nil, e
 	}
@@ -368,9 +384,9 @@ func (r remote) stageCLI() (string, func(), error) {
 	stage := ".domino-apply-" + id
 	var location bytes.Buffer
 	cleanup := func() {
-		r.ssh(`cd "$HOME"/`+stage+" && rm -f domino bundle.tar.gz && rmdir ../"+stage, nil, io.Discard, false)
+		r.ssh(`cd "$HOME"/`+stage+" && { "+cleanupTargets+"rm -f domino bundle.tar.gz && rmdir ../"+stage+"; }", nil, io.Discard, false)
 	}
-	e = r.ssh(`umask 077; cd "$HOME" && mkdir `+stage+" && cd "+stage+" && pwd && cat > domino && chmod 700 domino", f, &location, false)
+	e = r.ssh(`umask 077; cd "$HOME" && mkdir `+stage+" && cd "+stage+" && pwd && "+receive, f, &location, false)
 	if e != nil {
 		cleanup()
 		return "", nil, e
@@ -386,7 +402,7 @@ func (r remote) stageCLI() (string, func(), error) {
 
 func (a *app) remoteOperation(r remote, op string, flags options, params object) (object, int, error) {
 	r.flags = append(r.flags, "-o", "BatchMode=yes")
-	exe, dir, cleanup, e := r.commandCLI(op == "deployment.apply" || op == "service.install" || op == "source.list" || op == "source.inspect")
+	exe, dir, cleanup, e := r.commandCLI(op == "source.list" || op == "source.inspect", op == "deployment.apply" || op == "service.install")
 	if e != nil {
 		return nil, 5, e
 	}

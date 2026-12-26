@@ -29,11 +29,17 @@ package: cross
 		dir=$$(mktemp -d); \
 		trap 'rm -rf "$$dir"' EXIT; \
 		cp "$$binary" "$$dir/domino"; \
+		mkdir "$$dir/domino-targets"; \
+		for other in build/domino-darwin-arm64 build/domino-darwin-amd64 build/domino-linux-arm64 build/domino-linux-amd64; do \
+			if [ "$$other" != "$$binary" ]; then cp "$$other" "$$dir/domino-targets/"; fi; \
+		done; \
+		(cd build && shasum -a 256 domino-darwin-arm64 domino-darwin-amd64 domino-linux-arm64 domino-linux-amd64) > "$$dir/domino-targets/SHA256SUMS"; \
 		ln -s domino "$$dir/domino-install"; \
 		cp -R licenses "$$dir/"; \
 		cp LICENSE NOTICE install.sh "$$dir/"; \
-		COPYFILE_DISABLE=1 tar --format=ustar -czf "build/packages/$$name.tar.gz" -C "$$dir" domino domino-install install.sh LICENSE NOTICE licenses; \
+		COPYFILE_DISABLE=1 tar --format=ustar -czf "build/packages/$$name.tar.gz" -C "$$dir" domino domino-install domino-targets install.sh LICENSE NOTICE licenses; \
 		rm -rf "$$dir"; \
 		trap - EXIT; \
 	done
 	cd build/packages && shasum -a 256 domino-*.tar.gz > SHA256SUMS
+	DOMINO_NO_UPDATE_CHECK=1 DOMINO_PACKAGES="$(CURDIR)/build/packages" go test -count=1 -tags packagecheck -run '^TestPlatformPackages$$' ./cmd/domino
