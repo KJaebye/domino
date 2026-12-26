@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+)
+
+var stableVersion = regexp.MustCompile(`^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$`)
+
+func newer(candidate, current string) bool {
+	a, b := stableVersion.FindStringSubmatch(candidate), stableVersion.FindStringSubmatch(strings.SplitN(current, "-", 2)[0])
+	if a == nil || b == nil {
+		return false
+	}
+	for i := 1; i <= 3; i++ {
+		x, y := a[i], b[i]
+		if len(x) != len(y) {
+			return len(x) > len(y)
+		}
+		if x != y {
+			return x > y
+		}
+	}
+	return strings.Contains(current, "-")
+}
+func (a *app) autoUpgrade() (bool, error) {
+	path := filepath.Join(a.prefs, "upgrade.json")
+	if err := noLinks(filepath.Dir(a.prefs), a.prefs, path); err != nil {
+		return false, err
+	}
+	var cfg record
+	if e := read(path, &cfg); os.IsNotExist(e) {
+		return false, nil
+	} else if e != nil {
+		return false, e
+	}
+	flag := string(cfg["auto"])
+	if len(cfg) != 2 || string(cfg["version"]) != "1" || flag != "true" && flag != "false" {
+		return false, errors.New("invalid automatic upgrade settings")
+	}
+	return flag == "true", nil
+}
+func (a *app) upgrade(args []string) error {
+	if len(args) > 0 && args[0] == "auto" {
+		path := filepath.Join(a.prefs, "upgrade.json")
+		auto, err := a.autoUpgrade()
+		if err != nil {
+			return err
+		}
+		if len(args) > 2 {
+			return errUsage
+		}
+		if len(args) == 2 && args[1] != "status" {
+			if args[1] != "on" && args[1] != "off" {
+				return errUsage
+			}
+			auto = args[1] == "on"
+			if err := saveJSON(path, object{"version": 1, "auto": auto}); err != nil {
+				return err
+			}
+		}
+		if auto {
+			fmt.Println(a.tr("Automatic upgrades on. Running domino checks and installs updates.", "自动升级已开启。运行 domino 时检查并自动升级。"))
+		} else {
+			fmt.Println(a.tr("Automatic upgrades off. Running domino only checks for updates.", "自动升级已关闭。运行 domino 时仅检查并提示。"))
+		}
+		return nil
+	}
+	if len(args) > 1 || len(args) == 1 && args[0] != "check" {
+		return errUsage
+	}
+	return a.checkUpgrade(len(args) == 0, false)
+}
+
+const releaseEndpoint = "https://api.github.com/repos/KJaebye/domino/releases/latest"
+const maxReleaseBytes = 1 << 20
+
+var errReleaseUnavailable = errors.New("release check unavailable")
+
+func latestStable(transport http.RoundTripper) (string, error) {
+	client := http.Client{Transport: transport, Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequest(http.MethodGet, releaseEndpoint, nil)
+	if err != nil {
+		return "", errReleaseUnavailable
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "Domino/"+version)
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", errReleaseUnavailable
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.ContentLength > maxReleaseBytes {
+		return "", errReleaseUnavailable
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxReleaseBytes+1))
+	if err != nil || len(data) > maxReleaseBytes {
+		return "", errReleaseUnavailable
+	}
+	var release struct {
+		Tag        string `json:"tag_name"`
+		Prerelease *bool
+		Draft      *bool
+	}
+	if json.Unmarshal(data, &release) != nil || release.Prerelease == nil || release.Draft == nil || *release.Prerelease || *release.Draft || !stableVersion.MatchString(release.Tag) {
+		return "", errReleaseUnavailable
+	}
+	return release.Tag, nil
+}
+
+func (a *app) checkUpgrade(install, startup bool) error {
+	return a.reportUpgrade(os.Stdout, http.DefaultTransport, install, startup, a.installUpgrade)
+}
+
+func (a *app) reportUpgrade(out io.Writer, transport http.RoundTripper, install, startup bool, apply func(string, bool) error) error {
+	tag, err := latestStable(transport)
+	if err != nil {
+		msg := a.tr("Update check unavailable. Try domino upgrade check later.", "暂时无法检查新版本，请稍后运行 domino upgrade check。")
+		if !startup {
+			return errors.New(msg)
+		}
+		fmt.Fprintln(out, msg)
+		return nil
+	}
+	latest := strings.TrimPrefix(tag, "v")
+	if !newer(tag, version) {
+		if !startup {
+			fmt.Fprintf(out, a.tr("Current %s · latest stable %s · no upgrade needed\n", "当前版本 %s，最新正式版 %s，无需升级。\n"), version, latest)
+		}
+		return nil
+	}
+	if startup || !install {
+		fmt.Fprintf(out, a.tr("Version %s available (current %s). Run domino upgrade to update.\n", "发现新版本 %s（当前 %s），运行 domino upgrade 下载升级。\n"), latest, version)
+		fmt.Fprintln(out, "https://github.com/KJaebye/domino/releases/tag/"+tag)
+	}
+	if startup {
+		install, err = a.autoUpgrade()
+		if err != nil {
+			return err
+		}
+	}
+	if !install {
+		return nil
+	}
+	if err = apply(tag, startup); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, a.tr("Verified Domino %s or newer. The next invocation uses the installed version.\n", "已核验 Domino %s 或更新版本，下次运行生效。\n"), latest)
+	return nil
+}
+
+func (a *app) installUpgrade(tag string, automatic bool) error {
+	path, err := runningCLI()
+	if err != nil {
+		return err
+	}
+	return a.withUpgradeLock(func() error {
+		return upgradePackage(path, tag, automatic, query, runPackageCommand)
+	})
+}
+
+func runPackageCommand(privileged bool, program string, args ...string) error {
+	authenticate := program == "sudo" && len(args) == 1 && args[0] == "-v"
+	timeout := 10 * time.Minute
+	if authenticate {
+		timeout = time.Minute
+	}
+	if privileged && os.Geteuid() != 0 {
+		args = append([]string{"-n", program}, args...)
+		program = "sudo"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, program, args...)
+	// Only the explicit sudo prompt uses the terminal. Package logs may contain credentials.
+	if authenticate {
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	}
+	if err := cmd.Run(); err != nil {
+		if authenticate {
+			return errors.New("administrator authentication failed")
+		}
+		return errors.New("package upgrade failed")
+	}
+	return nil
+}
+func (a *app) withUpgradeLock(run func() error) error {
+	dir := filepath.Join(a.home, ".local/state/domino")
+	path := filepath.Join(dir, "upgrade.lock")
+	if e := noLinks(filepath.Join(a.home, ".local"), filepath.Dir(dir), dir, path); e != nil {
+		return e
+	}
+	if e := os.MkdirAll(dir, 0700); e != nil {
+		return e
+	}
+	f, e := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return errors.New("another upgrade is running")
+	}
+	return run()
+}
+
+func upgradePackage(path, tag string, automatic bool, inspect func(string, ...string) (string, bool), run func(bool, string, ...string) error) error {
+	if !stableVersion.MatchString(tag) {
+		return errors.New("invalid version")
+	}
+	launcher := ""
+	switch {
+	case strings.HasPrefix(path, "/opt/homebrew/Cellar/domino/"):
+		launcher = "/opt/homebrew/bin/domino"
+	case strings.HasPrefix(path, "/usr/local/Cellar/domino/"):
+		launcher = "/usr/local/bin/domino"
+	case path == "/usr/bin/domino" || strings.HasPrefix(path, "/usr/lib/domino/cli/"):
+		owner, ok := inspect("dpkg-query", "-S", path)
+		if !ok || !strings.HasPrefix(owner, "domino-proxy: ") {
+			return errors.New("unverified package ownership")
+		}
+		launcher = "/usr/bin/domino"
+	default:
+		return errors.New("update this build from its source checkout or signed package")
+	}
+	installed := func() (bool, error) {
+		actual, ok := inspect(launcher, "--version")
+		actual = strings.TrimSpace(actual)
+		if !ok || !stableVersion.MatchString(actual) {
+			return false, errors.New("upgrade could not be verified")
+		}
+		return !newer(tag, actual), nil
+	}
+	if done, e := installed(); e != nil || done {
+		return e
+	}
+	if launcher == "/usr/bin/domino" {
+		if !automatic && os.Geteuid() != 0 {
+			if e := run(false, "sudo", "-v"); e != nil {
+				return e
+			}
+		}
+		if e := run(true, "apt-get", "update"); e != nil {
+			return e
+		}
+		if e := run(true, "apt-get", "install", "--yes", "--only-upgrade", "domino-proxy="+strings.TrimPrefix(tag, "v")); e != nil {
+			return e
+		}
+	} else if e := run(false, "brew", "upgrade", "KJaebye/tap/domino"); e != nil {
+		return e
+	}
+	if done, e := installed(); e != nil || !done {
+		return errors.New("upgrade could not be verified")
+	}
+	return nil
+}

@@ -179,11 +179,7 @@ func (a *app) run(args []string) error {
 			return err
 		}
 		if os.Getenv("DOMINO_NO_UPDATE_CHECK") != "1" {
-			auto, e := a.autoUpgrade()
-			if e != nil {
-				fmt.Fprintln(os.Stderr, e)
-			}
-			if err := a.checkUpgrade(auto, true); err != nil && auto {
+			if err := a.checkUpgrade(false, true); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 			}
 		}
