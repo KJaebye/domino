@@ -2,155 +2,200 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"os"
-	"os/exec"
-	"path/filepath"
+	"os/signal"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+
+	"golang.org/x/term"
 )
 
-func (a *app) isolated(root string) (*controller, func(), error) {
-	work, err := os.MkdirTemp("", "domino-test-")
-	if err != nil {
-		return nil, nil, err
-	}
-	cleanup := func() { os.RemoveAll(work) }
-	keep := false
-	defer func() {
-		if !keep {
-			cleanup()
-		}
-	}()
-	files := changes{}
-	if err = collectFiles(root, work, files); err != nil {
-		return nil, nil, err
-	}
-	path := filepath.Join(work, "config.json")
-	cfg, err := document(files[path])
-	if err != nil {
-		return nil, nil, err
-	}
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		return nil, nil, err
-	}
-	address := listener.Addr().String()
-	listener.Close()
-	secret, err := token()
-	if err != nil {
-		return nil, nil, err
-	}
-	cfg["external-controller"], cfg["secret"] = address, secret
-	for _, key := range []string{"mixed-port", "port", "socks-port", "redir-port", "tproxy-port", "tun", "listeners", "external-controller-unix", "external-controller-tls"} {
-		delete(cfg, key)
-	}
-	if err = files.put(path, cfg); err != nil {
-		return nil, nil, err
-	}
-	if err = files.write(); err != nil {
-		return nil, nil, err
-	}
-	core := filepath.Join(filepath.Dir(a.data), "mihomo")
-	cmd := exec.Command(core, "-d", work, "-f", path)
-	if err = cmd.Start(); err != nil {
-		return nil, nil, err
-	}
-	cleanup = func() { cmd.Process.Kill(); cmd.Wait(); os.RemoveAll(work) }
-	isolated := &app{data: work}
-	if err = isolated.ready(); err != nil {
-		return nil, nil, err
-	}
-	c, err := isolated.connect()
-	if err != nil {
-		return nil, nil, err
-	}
-	keep = true
-	return c, cleanup, nil
+const (
+	delayConfigWorkers = 3
+	delayNodeWorkers   = 32
+)
+
+type delayRun struct {
+	ctx      context.Context
+	limit    chan struct{}
+	progress *delayProgress
 }
 
-func (c *controller) measure(opts options) ([]object, error) {
-	var result struct{ Proxies map[string]proxy }
-	if err := c.request("GET", "/proxies", nil, &result); err != nil {
-		return nil, err
-	}
-	if err := c.expandProviders(result.Proxies); err != nil {
-		return nil, err
-	}
-	var nodes []string
-	query := opts["node"] + opts["group"] + opts["name"]
-	if query != "" {
-		var matches []string
-		for _, name := range names(result.Proxies) {
-			if name == query {
-				matches = []string{name}
-				break
-			}
-			if strings.Contains(strings.ToLower(name), strings.ToLower(query)) {
-				matches = append(matches, name)
-			}
-		}
-		if len(matches) != 1 {
-			return nil, errors.New("node or group must match exactly one entry")
-		}
-		item := result.Proxies[matches[0]]
-		if opts["group"] != "" && item.All == nil {
-			return nil, errors.New("unknown group")
-		}
-		nodes = matches
-		if item.All != nil && opts["node"] == "" {
-			nodes = item.All
-		}
-	} else {
-		for _, name := range names(result.Proxies) {
-			if result.Proxies[name].All != nil {
-				continue
-			}
-			switch name {
-			case "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE":
-				continue
-			}
-			nodes = append(nodes, name)
-		}
-	}
-	timeout := opts.number("timeout", 5000)
-	c.client.Timeout = time.Duration(timeout+2000) * time.Millisecond
-	params := url.Values{"url": {opts["url"]}, "timeout": {strconv.Itoa(timeout)}}
-	rows := make([]object, len(nodes))
+func newDelayRun(ctx context.Context) *delayRun {
+	return &delayRun{ctx: ctx, limit: make(chan struct{}, delayNodeWorkers)}
+}
+
+// Preserve the registry order, even if later profiles finish first.
+func parallelDelay(ctx context.Context, total, workers int, run func(int)) error {
 	jobs := make(chan int)
-	var workers sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		workers.Add(1)
+	var wg sync.WaitGroup
+	for i := 0; i < total && i < workers; i++ {
+		wg.Add(1)
 		go func() {
-			defer workers.Done()
+			defer wg.Done()
 			for index := range jobs {
-				node := nodes[index]
-				row := object{"name": node, "ok": false, "delay_ms": nil}
-				key, err := segment(node)
-				route := result.Proxies[node].delayPath
-				if route == "" {
-					route = "/proxies/" + key + "/delay"
+				if ctx.Err() != nil {
+					return
 				}
-				var reply struct{ Delay *int }
-				if err == nil && c.request("GET", route+"?"+params.Encode(), nil, &reply) == nil && reply.Delay != nil {
-					row["ok"], row["delay_ms"] = true, *reply.Delay
-				}
-				rows[index] = row
+				run(index)
 			}
 		}()
 	}
-	for i := range nodes {
-		jobs <- i
+dispatch:
+	for i := 0; i < total; i++ {
+		select {
+		case jobs <- i:
+		case <-ctx.Done():
+			break dispatch
+		}
 	}
 	close(jobs)
-	workers.Wait()
-	return rows, nil
+	wg.Wait()
+	return ctx.Err()
 }
+
+func delayTargets(live map[string]proxy, opts options) ([]string, error) {
+	var nodes []string
+	query := opts["node"] + opts["group"] + opts["name"]
+	for _, name := range names(live) {
+		p := live[name]
+		if query != "" {
+			if opts["group"] != "" && p.All == nil {
+				continue
+			}
+			if name == query {
+				nodes = []string{name}
+				break
+			}
+			if strings.Contains(strings.ToLower(name), strings.ToLower(query)) {
+				nodes = append(nodes, name)
+			}
+			continue
+		}
+		if p.All != nil {
+			continue
+		}
+		switch name {
+		case "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE":
+			continue
+		}
+		switch strings.ToLower(p.Type) {
+		case "direct", "reject", "rejectdrop", "pass", "passrule", "compatible":
+			continue
+		}
+		nodes = append(nodes, name)
+	}
+	if query != "" {
+		if len(nodes) == 0 {
+			return nil, errors.New("unknown node or group")
+		}
+		if len(nodes) > 1 {
+			return nil, fmt.Errorf("ambiguous node or group: %s", clean(strings.Join(nodes, ", ")))
+		}
+		p := live[nodes[0]]
+		if p.All != nil && opts["node"] == "" {
+			nodes = nil
+			for _, name := range p.All {
+				if _, ok := live[name]; ok {
+					nodes = append(nodes, name)
+					continue
+				}
+				before := len(nodes)
+				for _, label := range names(live) {
+					if live[label].Name == name {
+						nodes = append(nodes, label)
+					}
+				}
+				if len(nodes) == before {
+					nodes = append(nodes, name)
+				}
+			}
+		}
+	}
+	if len(nodes) == 0 {
+		return nil, errors.New("no nodes available for testing")
+	}
+	return nodes, nil
+}
+
+func (r *delayRun) measure(c *controller, opts options) ([]object, error) {
+	var result struct{ Proxies map[string]proxy }
+	c.ctx = r.ctx
+	if e := c.request("GET", "/proxies", nil, &result); e != nil {
+		return nil, e
+	}
+	if e := c.expandProviders(result.Proxies); e != nil {
+		return nil, e
+	}
+	nodes, e := delayTargets(result.Proxies, opts)
+	if e != nil {
+		return nil, e
+	}
+	timeout := opts.number("timeout", 5000)
+	c.client.Timeout = time.Duration(timeout+2000) * time.Millisecond
+	params := url.Values{"url": {opts["url"]}, "timeout": {strconv.Itoa(timeout)}}.Encode()
+	rows := make([]object, len(nodes))
+	r.progress.update(len(nodes), 0, 0, 0)
+	e = parallelDelay(r.ctx, len(nodes), cap(r.limit), func(index int) {
+		select {
+		case r.limit <- struct{}{}:
+		case <-r.ctx.Done():
+			return
+		}
+		defer func() { <-r.limit }()
+		node := nodes[index]
+		row := object{"name": node, "ok": false, "delay_ms": nil}
+		key, err := segment(node)
+		route := result.Proxies[node].delayPath
+		if route == "" {
+			route = "/proxies/" + key + "/delay"
+		}
+		var reply struct{ Delay *int }
+		ok := 0
+		if err == nil && c.request("GET", route+"?"+params, nil, &reply) == nil && reply.Delay != nil {
+			row["ok"], row["delay_ms"] = true, *reply.Delay
+			ok = 1
+		}
+		rows[index] = row
+		r.progress.update(0, 1, ok, 0)
+	})
+	return rows, e
+}
+
+func (a *app) delaySummary(r *delayRun, s *subscriptions, measure func(record) ([]object, error)) ([]object, error) {
+	rows := make([]object, len(s.items))
+	err := parallelDelay(r.ctx, len(s.items), delayConfigWorkers, func(i int) {
+		item := s.items[i]
+		stat := object{"name": item.text("name"), "active": item.text("id") == s.active, "total": item["node_count"], "available": nil, "unavailable": nil}
+		if item.text("revision") == "" {
+			stat["status"] = "uncached"
+			stat["message"] = a.tr("Not cached. Update or capture first.", "未缓存，请先更新或捕获配置。")
+		} else if results, e := measure(item); e != nil {
+			stat["status"] = "error"
+			stat["error_code"] = "CONFIG_DELAY_FAILED"
+			stat["message"] = a.tr("Could not load or test profile. Check the cache and core.", "配置加载或测速失败，请检查缓存和内核。")
+		} else {
+			ok := 0
+			for _, v := range results {
+				if v["ok"] == true {
+					ok++
+				}
+			}
+			stat["status"], stat["total"], stat["available"], stat["unavailable"] = "tested", len(results), ok, len(results)-ok
+		}
+		rows[i] = stat
+		r.progress.update(0, 0, 0, 1)
+	})
+	return rows, err
+}
+
 func (a *app) delay(args []string) error {
 	opts, pos, err := arguments(args, "json all", "timeout url config group node")
 	if err != nil || len(pos) > 1 {
@@ -179,80 +224,55 @@ func (a *app) delay(args []string) error {
 		return err
 	}
 	summary := count == 0 || opts["all"] != "" || opts["name"] == "all"
-	var rows []object
-	if summary {
-		rows = []object{}
-	}
 	if opts["name"] != "" && !summary && s.find(opts["name"]) != nil {
 		opts["config"] = opts["name"]
 		delete(opts, "name")
 	}
-	if opts["config"] != "" && s.find(opts["config"]) == nil {
-		return errors.New("unknown profile")
-	}
-	if summary || opts["config"] != "" {
-		for _, item := range s.items {
-			if !summary && item.text("name") != opts["config"] {
-				continue
-			}
-			stat := object{"name": item.text("name"), "active": item.text("id") == s.active, "status": "uncached", "available": nil, "unavailable": nil, "total": item["node_count"]}
-			if item.text("revision") == "" {
-				if !summary {
-					return errors.New("update the profile first")
-				}
-				rows = append(rows, stat)
-				continue
-			}
-			c, stop, e := a.isolated(s.cache(item))
-			var tests []object
-			if e == nil {
-				tests, e = c.measure(opts)
-				c.client.CloseIdleConnections()
-				stop()
-			}
-			if !summary {
-				if e != nil {
-					return e
-				}
-				rows = tests
-				break
-			}
-			if e != nil {
-				stat["status"] = "failed"
-			} else {
-				ok := 0
-				for _, r := range tests {
-					if r["ok"] == true {
-						ok++
-					}
-				}
-				stat["status"], stat["total"], stat["available"], stat["unavailable"] = "tested", len(tests), ok, len(tests)-ok
-			}
-			rows = append(rows, stat)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	r := newDelayRun(ctx)
+	if !a.machine && opts["json"] == "" && term.IsTerminal(1) {
+		r.progress = &delayProgress{app: a}
+		if summary {
+			r.progress.profiles = len(s.items)
 		}
-	} else {
-		c, err := a.connect()
-		if err != nil {
-			return err
+		defer r.progress.close()
+	}
+	test := func(item record) ([]object, error) {
+		if item == nil {
+			return nil, errors.New("unknown profile")
+		}
+		if item.text("revision") == "" {
+			return nil, errors.New("update the profile first")
+		}
+		c, stop, e := a.isolated(ctx, s.cache(item))
+		if e != nil {
+			return nil, e
+		}
+		defer stop()
+		return r.measure(c, opts)
+	}
+	var rows []object
+	switch {
+	case summary:
+		rows, err = a.delaySummary(r, s, test)
+	case opts["config"] != "":
+		rows, err = test(s.find(opts["config"]))
+	default:
+		c, e := a.connect()
+		if e != nil {
+			return e
 		}
 		defer c.client.CloseIdleConnections()
-		rows, err = c.measure(opts)
-		if err != nil {
-			return err
-		}
+		rows, err = r.measure(c, opts)
+	}
+	if err != nil {
+		return err
 	}
 	if opts["json"] != "" {
 		return output(rows)
 	}
-	for _, row := range rows {
-		name := clean(str(row["name"]))
-		if summary {
-			fmt.Printf("%s  %s  %v / %v\n", name, row["status"], row["available"], row["total"])
-		} else if row["ok"] == true {
-			fmt.Println(name, row["delay_ms"], "ms")
-		} else {
-			fmt.Println(name, a.tr("Unavailable", "不可用"))
-		}
-	}
+	r.progress.close()
+	a.printDelay(rows, s, summary, opts["config"])
 	return nil
 }

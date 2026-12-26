@@ -189,6 +189,15 @@ func (a *app) run(args []string) error {
 		}
 		return nil
 	}
+	if len(args) > 1 && args[len(args)-1] == "--help-all" {
+		cmd := args[0]
+		if len(args) > 2 && !isCommand(cmd) && !reservedCommand(cmd) {
+			cmd = args[1]
+		}
+		if cmd == "test" || cmd == "delay" {
+			return printAsset("test-all." + a.tr("en", "zh"))
+		}
+	}
 	if !a.machine && reservedCommand(args[0]) {
 		return errUsage
 	}

@@ -8,6 +8,8 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v5"
 	"net"
 
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -78,7 +80,10 @@ func TestCoreConfigTransactions(t *testing.T) {
 	item.put("id", id)
 	item.put("kind", "snapshot")
 	s.items = append(s.items, item)
-	profile := []byte("proxies:\n  - {name: demo, type: http, server: 192.0.2.1, port: 8080}\nproxy-groups:\n  - {name: pick, type: select, proxies: [DIRECT, demo]}\nrules: [\"MATCH,pick\"]\n")
+	// Keep both delay probes and source detection inside the test fixture.
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
+	defer stub.Close()
+	profile := []byte(fmt.Sprintf("hosts: {proxy.invalid: 127.0.0.1}\nproxies:\n  - {name: demo, type: http, server: proxy.invalid, port: %d}\nproxy-groups:\n  - {name: pick, type: select, proxies: [DIRECT, demo]}\nrules: [\"MATCH,REJECT\"]\n", stub.Listener.Addr().(*net.TCPAddr).Port))
 	check(a.prepareProfile(s, item, "test.yaml", profile))
 	check(s.save())
 	check(a.run([]string{"switch", "local"}))
@@ -93,6 +98,7 @@ func TestCoreConfigTransactions(t *testing.T) {
 		t.Fatal("selection mismatch")
 	}
 	check(a.run([]string{"mode", "--set", "direct"}))
+	check(a.run([]string{"mode", "--set", "rule"}))
 	check(a.run([]string{"log", "error"}))
 	check(a.run([]string{"traffic", "--json", "--interval", "0.2"}))
 	if os.Getenv("DOMINO_TEST_CLI") != "" {

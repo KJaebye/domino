@@ -24,6 +24,7 @@ type controller struct {
 	Address string `json:"external-controller"`
 	Secret  string `json:"secret"`
 	client  *http.Client
+	ctx     context.Context
 }
 
 func (a *app) connect() (*controller, error) {
@@ -55,6 +56,9 @@ func (c *controller) request(method, route string, payload object, result any) e
 	req, err := http.NewRequest(method, "http://"+c.Address+route, body)
 	if err != nil {
 		return errors.New("invalid controller request")
+	}
+	if c.ctx != nil {
+		req = req.WithContext(c.ctx)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Secret)
 	req.Header.Set("Content-Type", "application/json")
