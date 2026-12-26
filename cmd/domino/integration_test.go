@@ -171,6 +171,18 @@ func TestPrivateLaunchAgent(t *testing.T) {
 	check(plist(s.path, launchSpec(s, root, config, filepath.Join(root, "fixture.log"))))
 	check(s.owned())
 	target := os.Getenv("DOMINO_TEST_LAN_URL")
+	if target == "" {
+		// Even offline, require successful forwarding before and after restart.
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/"+id {
+				http.NotFound(w, r)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		defer server.Close()
+		target = server.URL + "/" + id
+	}
 	// Compare native, standalone core and both LaunchAgent starts
 	// with the same client, without inheriting proxy settings or curlrc.
 	via := fmt.Sprintf("http://127.0.0.1:%d", port)
@@ -179,28 +191,28 @@ func TestPrivateLaunchAgent(t *testing.T) {
 		b, e := exec.Command("/usr/bin/curl", "-q", "--silent", "--output", "/dev/null", "--write-out", "%{http_code}", "--max-time", "8", "--noproxy", "", "--proxy", proxy, "--url", target).Output()
 		return string(b), e
 	}
-	if target != "" {
-		u, err := url.Parse(target)
-		if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Scheme != "http" && u.Scheme != "https" {
-			t.Fatal("invalid test URL")
-		}
-		status, e = request("")
-		check(e)
-		if len(status) != 3 || status[0] < '2' || status[0] > '3' {
-			t.Fatalf("native HTTP %s", status)
-		}
-		func() {
-			child := exec.Command(filepath.Join(root, "mihomo"), "-d", a.data, "-f", config)
-			check(child.Start())
-			defer func() { child.Process.Kill(); child.Wait() }()
-			check(a.ready())
-			got, e := request(via)
-			check(e)
-			if got != status {
-				t.Fatalf("standalone core HTTP %s, native %s", got, status)
-			}
-		}()
+
+	u, err := url.Parse(target)
+	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Scheme != "http" && u.Scheme != "https" {
+		t.Fatal("invalid test URL")
 	}
+	status, e = request("")
+	check(e)
+	if len(status) != 3 || status[0] < '2' || status[0] > '3' {
+		t.Fatalf("native HTTP %s", status)
+	}
+	func() {
+		child := exec.Command(filepath.Join(root, "mihomo"), "-d", a.data, "-f", config)
+		check(child.Start())
+		defer func() { child.Process.Kill(); child.Wait() }()
+		check(a.ready())
+		got, e := request(via)
+		check(e)
+		if got != status {
+			t.Fatalf("standalone core HTTP %s, native %s", got, status)
+		}
+	}()
+
 	for i := 0; i < 2; i++ {
 		func() {
 			check(exec.Command("/bin/launchctl", "bootstrap", s.domain, s.path).Run())
@@ -209,12 +221,10 @@ func TestPrivateLaunchAgent(t *testing.T) {
 			if active, _ := s.state(); !active {
 				t.Fatal("not running")
 			}
-			if target != "" {
-				got, e := request(via)
-				check(e)
-				if got != status {
-					t.Fatalf("launch cycle %d: HTTP %s, native %s", i+1, got, status)
-				}
+			got, e := request(via)
+			check(e)
+			if got != status {
+				t.Fatalf("launch cycle %d: HTTP %s, native %s", i+1, got, status)
 			}
 		}()
 		if active, _ := s.state(); active {

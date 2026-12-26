@@ -172,7 +172,7 @@ Domino 需要有效的节点配置，不提供订阅，也不能仅凭一个代�
 | [参与开发](CONTRIBUTING.md) | 开发环境、测试和提交约定 |
 | [安全反馈](SECURITY.md) | 私密报告入口与脱敏要求 |
 
-运行 `make test` 执行单元测试。设置 `DOMINO_TEST_CORE` 为独立测试用 Mihomo 可执行文件的绝对路径后，运行 `make verify` 执行静态检查、独立 CLI 测试、内核集成和竞态检测。macOS 可设置 `DOMINO_TEST_LAUNCHD=1` 测试临时 LaunchAgent，并通过 `DOMINO_TEST_LAN_URL` 指定受控直连测试地址。运行 `make package` 生成四个平台的原生压缩包及校验和。1.x 的 Python 源码、历史测试及发行脚本仅用于兼容性对照与旧版本维护。
+运行 `make test` 执行单元测试。设置 `DOMINO_TEST_CORE` 为独立测试用 Mihomo 可执行文件的绝对路径后，运行 `make verify` 执行静态检查、独立 CLI 测试、内核集成和竞态检测。macOS 可设置 `DOMINO_TEST_LAUNCHD=1` 测试临时 LaunchAgent 启动和重启后的本机 HTTP 转发，也可通过 `DOMINO_TEST_LAN_URL` 指定受控直连测试地址。运行 `make package` 生成四个平台的原生压缩包及校验和。1.x 的 Python 源码、历史测试及发行脚本仅用于兼容性对照与旧版本维护。
 
 欢迎通过 [Issues](https://github.com/KJaebye/domino/issues) 反馈可复现的问题。请隐去订阅地址、控制密钥和节点凭据。
 
