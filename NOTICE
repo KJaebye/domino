@@ -6,7 +6,7 @@ Public License, version 3 only (SPDX-License-Identifier: GPL-3.0-only).
 See LICENSE for the full terms. The software is provided without warranty.
 Third-party components retain their own copyright and license notices below.
 
-Domino manages Mihomo as a separate executable. Public CLI wheels and runtime
+Domino manages Mihomo as a separate executable. Public CLI binaries and runtime
 archives do not contain a Mihomo binary or user proxy configurations. Installation
 downloads a selected upstream release; private deployment archives can contain it.
 
@@ -15,10 +15,6 @@ License: GNU General Public License version 3, reproduced in
 licenses/mihomo-GPL-3.0.txt. The upstream source and release tags are available at
 the project URL. Preserve the upstream notices when redistributing the core.
 
-Python dependencies bundled in CLI runtime archives:
-- prompt_toolkit: BSD 3-Clause, https://github.com/prompt-toolkit/python-prompt-toolkit
-- wcwidth: MIT, https://github.com/jquast/wcwidth
-- PyYAML: MIT, https://github.com/yaml/pyyaml
-
-Dependency license texts accompany the bundled copies under cli/_vendor/licenses.
-Pillow is an optional documentation build dependency; it is not bundled at runtime.
+The native CLI includes the Go runtime, go-shellwords, jsonschema/v5,
+golang.org/x/sys, golang.org/x/term and yaml.v3. See
+licenses/go-dependencies.txt for their notices and licensing terms.

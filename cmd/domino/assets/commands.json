@@ -1,0 +1,2116 @@
+{
+  "flags": {
+    "-h": {
+      "value": false,
+      "kind": "help",
+      "choices": []
+    },
+    "--help": {
+      "value": false,
+      "kind": "help",
+      "choices": []
+    },
+    "--version": {
+      "value": false,
+      "kind": "version",
+      "choices": []
+    },
+    "--lang": {
+      "value": true,
+      "kind": "lang",
+      "choices": [
+        "zh",
+        "en"
+      ]
+    }
+  },
+  "positionals": [],
+  "commands": {
+    "language": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        }
+      },
+      "positionals": [
+        [
+          "zh",
+          "en"
+        ]
+      ],
+      "commands": {}
+    },
+    "upgrade": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        }
+      },
+      "positionals": [
+        [
+          "check",
+          "auto"
+        ],
+        [
+          "on",
+          "off",
+          "status"
+        ]
+      ],
+      "commands": {}
+    },
+    "catch": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--local-proxy": {
+          "value": true,
+          "kind": "local_proxy",
+          "choices": []
+        },
+        "--controller": {
+          "value": true,
+          "kind": "controller",
+          "choices": []
+        },
+        "--controller-socket": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--resource-dir": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--core": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--mihomo-version": {
+          "value": true,
+          "kind": "mihomo_version",
+          "choices": []
+        },
+        "--proxy-port": {
+          "value": true,
+          "kind": "proxy_port",
+          "choices": []
+        },
+        "--api-port": {
+          "value": true,
+          "kind": "api_port",
+          "choices": []
+        },
+        "--no-shell-env": {
+          "value": false,
+          "kind": "no_shell_env",
+          "choices": []
+        },
+        "--test-url": {
+          "value": true,
+          "kind": "test_url",
+          "choices": []
+        },
+        "--source": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--yes": {
+          "value": false,
+          "kind": "yes",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [
+        [
+          "all"
+        ]
+      ],
+      "commands": {}
+    },
+    "deploy": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--local-proxy": {
+          "value": true,
+          "kind": "local_proxy",
+          "choices": []
+        },
+        "--controller": {
+          "value": true,
+          "kind": "controller",
+          "choices": []
+        },
+        "--controller-socket": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--resource-dir": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--core": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--mihomo-version": {
+          "value": true,
+          "kind": "mihomo_version",
+          "choices": []
+        },
+        "--proxy-port": {
+          "value": true,
+          "kind": "proxy_port",
+          "choices": []
+        },
+        "--api-port": {
+          "value": true,
+          "kind": "api_port",
+          "choices": []
+        },
+        "--no-shell-env": {
+          "value": false,
+          "kind": "no_shell_env",
+          "choices": []
+        },
+        "--test-url": {
+          "value": true,
+          "kind": "test_url",
+          "choices": []
+        },
+        "--source": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--subscription": {
+          "value": true,
+          "kind": "subscription",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        },
+        "--vscode": {
+          "value": false,
+          "kind": "vscode",
+          "choices": []
+        },
+        "--vscode-settings": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--restart-vscode": {
+          "value": false,
+          "kind": "restart_vscode",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {}
+    },
+    "plan": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--local-proxy": {
+          "value": true,
+          "kind": "local_proxy",
+          "choices": []
+        },
+        "--controller": {
+          "value": true,
+          "kind": "controller",
+          "choices": []
+        },
+        "--controller-socket": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--resource-dir": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--core": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--mihomo-version": {
+          "value": true,
+          "kind": "mihomo_version",
+          "choices": []
+        },
+        "--proxy-port": {
+          "value": true,
+          "kind": "proxy_port",
+          "choices": []
+        },
+        "--api-port": {
+          "value": true,
+          "kind": "api_port",
+          "choices": []
+        },
+        "--no-shell-env": {
+          "value": false,
+          "kind": "no_shell_env",
+          "choices": []
+        },
+        "--test-url": {
+          "value": true,
+          "kind": "test_url",
+          "choices": []
+        },
+        "--source": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--subscription": {
+          "value": true,
+          "kind": "subscription",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {}
+    },
+    "status": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--json": {
+          "value": false,
+          "kind": "json",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {}
+    },
+    "scan": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--json": {
+          "value": false,
+          "kind": "json",
+          "choices": []
+        },
+        "--source": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {}
+    },
+    "doctor": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--url": {
+          "value": true,
+          "kind": "url",
+          "choices": []
+        },
+        "--insecure": {
+          "value": false,
+          "kind": "insecure",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        },
+        "--json": {
+          "value": false,
+          "kind": "json",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {}
+    },
+    "nodes": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--group": {
+          "value": true,
+          "kind": "group",
+          "choices": []
+        },
+        "--json": {
+          "value": false,
+          "kind": "json",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {}
+    },
+    "select": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--group": {
+          "value": true,
+          "kind": "group",
+          "choices": []
+        },
+        "--node": {
+          "value": true,
+          "kind": "node",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [
+        []
+      ],
+      "commands": {}
+    },
+    "start": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {}
+    },
+    "stop": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {}
+    },
+    "restart": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {}
+    },
+    "logs": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--lines": {
+          "value": true,
+          "kind": "lines",
+          "choices": []
+        },
+        "--follow": {
+          "value": false,
+          "kind": "follow",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {}
+    },
+    "mode": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--set": {
+          "value": true,
+          "kind": "set",
+          "choices": [
+            "rule",
+            "global",
+            "direct"
+          ]
+        },
+        "--json": {
+          "value": false,
+          "kind": "json",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {}
+    },
+    "log": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--json": {
+          "value": false,
+          "kind": "json",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [
+        [
+          "debug",
+          "info",
+          "warning",
+          "error",
+          "silent"
+        ]
+      ],
+      "commands": {}
+    },
+    "test": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--config": {
+          "value": true,
+          "kind": "config",
+          "choices": []
+        },
+        "--node": {
+          "value": true,
+          "kind": "node",
+          "choices": []
+        },
+        "--group": {
+          "value": true,
+          "kind": "group",
+          "choices": []
+        },
+        "--all": {
+          "value": false,
+          "kind": "all",
+          "choices": []
+        },
+        "--url": {
+          "value": true,
+          "kind": "url",
+          "choices": []
+        },
+        "--timeout": {
+          "value": true,
+          "kind": "timeout",
+          "choices": []
+        },
+        "--json": {
+          "value": false,
+          "kind": "json",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [
+        []
+      ],
+      "commands": {}
+    },
+    "connections": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--close": {
+          "value": true,
+          "kind": "close",
+          "choices": []
+        },
+        "--all": {
+          "value": false,
+          "kind": "all",
+          "choices": []
+        },
+        "--json": {
+          "value": false,
+          "kind": "json",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {}
+    },
+    "traffic": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--full": {
+          "value": false,
+          "kind": "full",
+          "choices": []
+        },
+        "--watch": {
+          "value": false,
+          "kind": "watch",
+          "choices": []
+        },
+        "--interval": {
+          "value": true,
+          "kind": "interval",
+          "choices": []
+        },
+        "--count": {
+          "value": true,
+          "kind": "count",
+          "choices": []
+        },
+        "--json": {
+          "value": false,
+          "kind": "json",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {}
+    },
+    "rules": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--custom": {
+          "value": false,
+          "kind": "custom",
+          "choices": []
+        },
+        "--match": {
+          "value": true,
+          "kind": "match",
+          "choices": []
+        },
+        "--limit": {
+          "value": true,
+          "kind": "limit",
+          "choices": []
+        },
+        "--json": {
+          "value": false,
+          "kind": "json",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [
+        []
+      ],
+      "commands": {}
+    },
+    "providers": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--kind": {
+          "value": true,
+          "kind": "kind",
+          "choices": [
+            "proxy",
+            "rule"
+          ]
+        },
+        "--update": {
+          "value": true,
+          "kind": "update",
+          "choices": []
+        },
+        "--json": {
+          "value": false,
+          "kind": "json",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {}
+    },
+    "tun": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--stack": {
+          "value": true,
+          "kind": "stack",
+          "choices": [
+            "system",
+            "gvisor",
+            "mixed"
+          ]
+        },
+        "--exclude": {
+          "value": true,
+          "kind": "exclude",
+          "choices": []
+        },
+        "--json": {
+          "value": false,
+          "kind": "json",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [
+        [
+          "on",
+          "off",
+          "status"
+        ]
+      ],
+      "commands": {}
+    },
+    "shell": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {
+        "status": {
+          "flags": {
+            "-h": {
+              "value": false,
+              "kind": "help",
+              "choices": []
+            },
+            "--help": {
+              "value": false,
+              "kind": "help",
+              "choices": []
+            },
+            "--user": {
+              "value": true,
+              "kind": "user",
+              "choices": []
+            },
+            "--ssh-port": {
+              "value": true,
+              "kind": "ssh_port",
+              "choices": []
+            },
+            "--identity": {
+              "value": true,
+              "kind": "files",
+              "choices": []
+            },
+            "--batch": {
+              "value": false,
+              "kind": "batch",
+              "choices": []
+            },
+            "--json": {
+              "value": false,
+              "kind": "json",
+              "choices": []
+            },
+            "--verbose": {
+              "value": false,
+              "kind": "verbose",
+              "choices": []
+            }
+          },
+          "positionals": [],
+          "commands": {}
+        },
+        "on": {
+          "flags": {
+            "-h": {
+              "value": false,
+              "kind": "help",
+              "choices": []
+            },
+            "--help": {
+              "value": false,
+              "kind": "help",
+              "choices": []
+            },
+            "--user": {
+              "value": true,
+              "kind": "user",
+              "choices": []
+            },
+            "--ssh-port": {
+              "value": true,
+              "kind": "ssh_port",
+              "choices": []
+            },
+            "--identity": {
+              "value": true,
+              "kind": "files",
+              "choices": []
+            },
+            "--batch": {
+              "value": false,
+              "kind": "batch",
+              "choices": []
+            },
+            "--json": {
+              "value": false,
+              "kind": "json",
+              "choices": []
+            },
+            "--verbose": {
+              "value": false,
+              "kind": "verbose",
+              "choices": []
+            }
+          },
+          "positionals": [],
+          "commands": {}
+        },
+        "off": {
+          "flags": {
+            "-h": {
+              "value": false,
+              "kind": "help",
+              "choices": []
+            },
+            "--help": {
+              "value": false,
+              "kind": "help",
+              "choices": []
+            },
+            "--user": {
+              "value": true,
+              "kind": "user",
+              "choices": []
+            },
+            "--ssh-port": {
+              "value": true,
+              "kind": "ssh_port",
+              "choices": []
+            },
+            "--identity": {
+              "value": true,
+              "kind": "files",
+              "choices": []
+            },
+            "--batch": {
+              "value": false,
+              "kind": "batch",
+              "choices": []
+            },
+            "--json": {
+              "value": false,
+              "kind": "json",
+              "choices": []
+            },
+            "--verbose": {
+              "value": false,
+              "kind": "verbose",
+              "choices": []
+            }
+          },
+          "positionals": [],
+          "commands": {}
+        }
+      }
+    },
+    "ui": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {}
+    },
+    "env": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--unset": {
+          "value": false,
+          "kind": "unset",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {}
+    },
+    "completion": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        }
+      },
+      "positionals": [
+        [
+          "zsh",
+          "bash"
+        ]
+      ],
+      "commands": {}
+    },
+    "rollback": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--backup": {
+          "value": true,
+          "kind": "backup",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {}
+    },
+    "uninstall": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--yes": {
+          "value": false,
+          "kind": "yes",
+          "choices": []
+        },
+        "--dry-run": {
+          "value": false,
+          "kind": "dry_run",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {}
+    },
+    "export": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--local-proxy": {
+          "value": true,
+          "kind": "local_proxy",
+          "choices": []
+        },
+        "--controller": {
+          "value": true,
+          "kind": "controller",
+          "choices": []
+        },
+        "--controller-socket": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--resource-dir": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--core": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--mihomo-version": {
+          "value": true,
+          "kind": "mihomo_version",
+          "choices": []
+        },
+        "--proxy-port": {
+          "value": true,
+          "kind": "proxy_port",
+          "choices": []
+        },
+        "--api-port": {
+          "value": true,
+          "kind": "api_port",
+          "choices": []
+        },
+        "--no-shell-env": {
+          "value": false,
+          "kind": "no_shell_env",
+          "choices": []
+        },
+        "--test-url": {
+          "value": true,
+          "kind": "test_url",
+          "choices": []
+        },
+        "--source": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--subscription": {
+          "value": true,
+          "kind": "subscription",
+          "choices": []
+        },
+        "--arch": {
+          "value": true,
+          "kind": "arch",
+          "choices": [
+            "arm64",
+            "amd64"
+          ]
+        },
+        "--output": {
+          "value": true,
+          "kind": "output",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {}
+    },
+    "list": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--import-current": {
+          "value": true,
+          "kind": "import_current",
+          "choices": []
+        },
+        "--refresh-usage": {
+          "value": false,
+          "kind": "refresh_usage",
+          "choices": []
+        },
+        "--json": {
+          "value": false,
+          "kind": "json",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [],
+      "commands": {}
+    },
+    "add": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--url": {
+          "value": true,
+          "kind": "url",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--json": {
+          "value": false,
+          "kind": "json",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [
+        []
+      ],
+      "commands": {}
+    },
+    "switch": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--json": {
+          "value": false,
+          "kind": "json",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [
+        []
+      ],
+      "commands": {}
+    },
+    "update": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--json": {
+          "value": false,
+          "kind": "json",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [
+        []
+      ],
+      "commands": {}
+    },
+    "remove": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--json": {
+          "value": false,
+          "kind": "json",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [
+        []
+      ],
+      "commands": {}
+    },
+    "rename": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--json": {
+          "value": false,
+          "kind": "json",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [
+        [],
+        []
+      ],
+      "commands": {}
+    },
+    "set-url": {
+      "flags": {
+        "-h": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--help": {
+          "value": false,
+          "kind": "help",
+          "choices": []
+        },
+        "--url": {
+          "value": true,
+          "kind": "url",
+          "choices": []
+        },
+        "--user": {
+          "value": true,
+          "kind": "user",
+          "choices": []
+        },
+        "--ssh-port": {
+          "value": true,
+          "kind": "ssh_port",
+          "choices": []
+        },
+        "--identity": {
+          "value": true,
+          "kind": "files",
+          "choices": []
+        },
+        "--batch": {
+          "value": false,
+          "kind": "batch",
+          "choices": []
+        },
+        "--json": {
+          "value": false,
+          "kind": "json",
+          "choices": []
+        },
+        "--verbose": {
+          "value": false,
+          "kind": "verbose",
+          "choices": []
+        }
+      },
+      "positionals": [
+        []
+      ],
+      "commands": {}
+    }
+  }
+}

@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 )
 
 //go:embed assets/*
@@ -29,11 +29,14 @@ func printAsset(name string) error {
 
 const version = "2.0.0-dev"
 
-var legacy = errors.New("command requires the 1.x runtime")
+var errUsage = errors.New("invalid command or arguments; see domino --help")
 
 type app struct {
 	home, data, prefs string
 	zh                bool
+	lockHeld          bool
+	machine           bool
+	verbose           bool
 }
 
 func newApp(home string) *app {
@@ -106,14 +109,14 @@ func output(value any) error {
 
 func (a *app) language(args []string) error {
 	if len(args) > 1 {
-		return legacy
+		return errUsage
 	}
 	if len(args) == 1 {
 		switch args[0] {
 		case "zh", "en":
 			a.zh = args[0] == "zh"
 		default:
-			return legacy
+			return errUsage
 		}
 		path := filepath.Join(a.prefs, "preferences.json")
 		pref := map[string]json.RawMessage{}
@@ -137,7 +140,7 @@ func (a *app) language(args []string) error {
 }
 
 func (a *app) env(unset bool) error {
-	names := []string{"http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY"}
+	names := proxyNames
 	if unset {
 		fmt.Println("export DOMINO_SHELL_MODE=manual")
 		fmt.Println("unset", strings.Join(names, " "))
@@ -153,30 +156,98 @@ func (a *app) env(unset bool) error {
 		return errors.New(a.tr("Invalid proxy port", "代理端口无效"))
 	}
 	fmt.Println("export DOMINO_SHELL_MODE=manual")
-	for i, name := range names {
-		value := "localhost,127.0.0.1,::1,.local,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
-		if i < 4 {
-			value = fmt.Sprintf("http://127.0.0.1:%d", config.Port)
-		} else if i < 6 {
-			value = fmt.Sprintf("socks5h://127.0.0.1:%d", config.Port)
-		}
-		fmt.Printf("export %s=%s\n", name, value)
+	for _, name := range names {
+		fmt.Printf("export %s=%s\n", name, proxyValue(name, config.Port))
 	}
 	return nil
 }
 
 func (a *app) run(args []string) error {
+	if len(args) > 0 && strings.HasPrefix(args[0], "--lang=") {
+		args = append([]string{"--lang", strings.TrimPrefix(args[0], "--lang=")}, args[1:]...)
+	}
 	if len(args) >= 2 && args[0] == "--lang" {
 		if args[1] != "zh" && args[1] != "en" {
-			return legacy
+			return errUsage
 		}
 		a.zh = args[1] == "zh"
 		args = args[2:]
 	}
 	if len(args) == 0 {
-		return legacy
+		a.banner("")
+		if err := printAsset("overview." + a.tr("en", "zh")); err != nil {
+			return err
+		}
+		if os.Getenv("DOMINO_NO_UPDATE_CHECK") != "1" {
+			var policy struct{ Auto bool }
+			read(filepath.Join(a.prefs, "upgrade.json"), &policy)
+			if err := a.checkUpgrade(policy.Auto, true); err != nil && policy.Auto {
+				fmt.Fprintln(os.Stderr, err)
+			}
+		}
+		return nil
+	}
+	if args[0] == "completion" && len(args) >= 3 && args[1] == "--query" && args[2] == "--" {
+		mode, values := a.complete(args[3:])
+		fmt.Println(mode)
+		fmt.Println(strings.Join(values, "\n"))
+		return nil
+	}
+	if !strings.HasPrefix(args[0], "-") && !isCommand(args[0]) && (len(args) == 1 || strings.HasPrefix(args[1], "-")) && (strings.Contains(args[0], "@") || net.ParseIP(strings.Trim(args[0], "[]")) != nil || a.sshAlias(args[0])) {
+		return a.remoteCommand(args[0], append([]string{"deploy"}, args[1:]...))
+	}
+	if len(args) > 1 && !strings.HasPrefix(args[0], "-") && isCommand(args[1]) && !isCommand(args[0]) {
+		switch strings.ToLower(strings.TrimRight(args[0], ".")) {
+		case "localhost", "127.0.0.1", "::1", "[::1]":
+			return a.run(args[1:])
+		}
+		if args[len(args)-1] == "--help" || args[len(args)-1] == "-h" {
+			return a.help(args[1 : len(args)-1])
+		}
+		return a.remoteCommand(args[0], args[1:])
+	}
+	if args[0] == "deploy" || args[0] == "plan" {
+		if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
+			return a.remoteCommand(args[1], append([]string{args[0]}, args[2:]...))
+		}
+	}
+	if len(args) > 1 && (args[len(args)-1] == "--help" || args[len(args)-1] == "-h") {
+		return a.help(args[:len(args)-1])
 	}
 	command, rest := args[0], args[1:]
+	if command == "log-level" && !a.machine {
+		return errUsage
+	}
+	if isCommand(command) && command != "completion" {
+		normalized := make([]string, 0, len(rest))
+		for _, word := range rest {
+			if word == "--verbose" {
+				a.verbose = true
+				continue
+			}
+			if word == "--batch" {
+				switch command {
+				case "init", "install", "rollback", "catch", "start", "stop", "restart", "logs", "tun", "proxy", "uninstall":
+				default:
+					continue
+				}
+			}
+			if strings.HasPrefix(word, "--") {
+				if key, val, ok := strings.Cut(word, "="); ok && strings.Contains(" --url --node --group --set --match --lines --close --update --kind --import-current --service ", " "+key+" ") {
+					if val == "" || strings.HasPrefix(val, "--") {
+						return errUsage
+					}
+					normalized = append(normalized, key, val)
+					continue
+				}
+			}
+			normalized = append(normalized, word)
+		}
+		rest = normalized
+	}
+	if a.verbose && !a.machine {
+		fmt.Fprintln(os.Stderr, "Domino", version, "·", command, "·", clean(filepath.Dir(a.data)))
+	}
 	switch command {
 	case "-h", "--help":
 		if len(rest) == 0 {
@@ -191,15 +262,64 @@ func (a *app) run(args []string) error {
 			fmt.Println(version)
 			return nil
 		}
+	case "ui":
+		if len(rest) == 0 {
+			return a.ui("")
+		}
+	case "configs":
+		if len(rest) == 0 {
+			return a.list(false)
+		}
+		switch rest[0] {
+		case "list", "add", "remove", "update", "switch", "rename", "set-url":
+			return a.run(rest)
+		}
+	case "select":
+		return a.selectNode(rest)
 	case "lang", "language":
 		return a.language(rest)
+	case "shell-sync", "shell-summary":
+		return a.syncShell(command == "shell-summary")
 	case "env":
 		if len(rest) == 0 || len(rest) == 1 && rest[0] == "--unset" {
 			return a.env(len(rest) > 0)
 		}
-	case "tun", "shell":
+	case "tun":
+		return a.tunCommand(rest)
+	case "shell":
 		return a.policy(command, rest)
+	case "upgrade":
+		return a.upgrade(rest)
+	case "uninstall":
+		return a.uninstall(rest)
+	case "catch":
+		return a.capture(rest)
+	case "init", "install":
+		return a.install(rest)
+	case "export":
+		return a.export(rest)
+	case "test", "delay":
+		return a.delay(rest)
+	case "scan":
+		return a.scan(rest)
+	case "doctor":
+		return a.doctor(rest)
+	case "rules":
+		return a.ruleCommand(rest)
+	case "rollback":
+		return a.rollback(rest)
+	case "proxy":
+		return a.proxyCommand(rest)
+	case "start", "stop", "restart", "logs":
+		return a.serviceCommand(command, rest)
 	case "status":
+		if len(rest) == 1 && rest[0] == "--json" {
+			result, err := a.statusJSON(true)
+			if err != nil {
+				return err
+			}
+			return output(result)
+		}
 		if len(rest) == 0 {
 			return a.status()
 		}
@@ -207,42 +327,44 @@ func (a *app) run(args []string) error {
 		return a.traffic(rest)
 	case "add", "rename", "set-url", "remove":
 		return a.editProfile(command, rest)
+	case "switch", "update":
+		return a.subscriptionCommand(command, rest)
 	case "list":
+		if len(rest) == 2 && rest[0] == "--import-current" {
+			return a.snapshotCurrent(rest[1])
+		}
+		if len(rest) > 0 && rest[0] == "--refresh-usage" {
+			return a.subscriptionCommand("refresh", append([]string{"all"}, rest[1:]...))
+		}
 		if len(rest) == 0 || len(rest) == 1 && rest[0] == "--json" {
 			return a.list(len(rest) > 0)
 		}
-	case "mode", "log", "log-level", "nodes", "connections", "rules", "providers", "select":
+	case "mode", "log", "log-level", "nodes", "connections", "providers":
 		return a.manage(command, rest)
 	}
-	return legacy
-}
-
-// During migration only the checkout build uses the sibling 1.x entry point.
-// Never resolve "domino" through PATH, which could recurse into this binary.
-func compatibility() error {
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	dir := filepath.Dir(exe)
-	if filepath.Base(dir) != "build" {
-		return legacy
-	}
-	script := filepath.Join(filepath.Dir(dir), "domino")
-	if _, err = os.Stat(filepath.Join(filepath.Dir(dir), "src/domino_cli.py")); err != nil {
-		return legacy
-	}
-	return syscall.Exec(script, append([]string{script}, os.Args[1:]...), os.Environ())
+	return errUsage
 }
 
 func main() {
+	if path, err := os.Executable(); err == nil && strings.HasSuffix(path, "/Domino.app/Contents/MacOS/Domino") {
+		os.Exit(supervisor(os.Args[1:]))
+	}
+
 	home, err := os.UserHomeDir()
 	if err == nil {
-		err = newApp(home).run(os.Args[1:])
+		a := newApp(home)
+		args := os.Args[1:]
+		if filepath.Base(os.Args[0]) == "domino-install" {
+			args = append([]string{"init"}, args...)
+		}
+		if isMachine(args) {
+			a.machine = true
+			os.Exit(a.agent(args))
+		} else {
+			err = a.run(args)
+		}
 	}
-	if err == legacy {
-		err = compatibility()
-	}
+
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Domino:", err)
 		os.Exit(1)

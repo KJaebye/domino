@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"github.com/santhosh-tekuri/jsonschema/v5"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+)
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+func TestCoreConfigTransactions(t *testing.T) {
+	core := os.Getenv("DOMINO_TEST_CORE")
+	if core == "" {
+		t.Skip("set DOMINO_TEST_CORE to test a disposable Mihomo")
+	}
+	a := newApp(t.TempDir())
+	root := filepath.Dir(a.data)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(os.MkdirAll(a.data, 0700))
+	check(os.Symlink(core, filepath.Join(root, "mihomo")))
+	api := freePort(t)
+	proxyPort := freePort(t)
+	for proxyPort == api {
+		proxyPort = freePort(t)
+	}
+	cfg := object{"external-controller": fmt.Sprintf("127.0.0.1:%d", api), "mixed-port": proxyPort, "allow-lan": false, "secret": "test-controller", "rules": []string{"MATCH,DIRECT"}, "mode": "rule"}
+	check(saveJSON(filepath.Join(a.data, "config.json"), cfg))
+	proc := exec.Command(core, "-d", a.data, "-f", filepath.Join(a.data, "config.json"))
+	proc.Env = append(os.Environ(), "HOME="+a.home)
+	check(proc.Start())
+	defer func() { proc.Process.Kill(); proc.Wait() }()
+	check(a.ready())
+	check(a.run([]string{"rules", "add", "DOMAIN,test.invalid,DIRECT"}))
+	custom, err := a.customRules()
+	check(err)
+	if len(custom) != 1 {
+		t.Fatal("rule not saved")
+	}
+	if a.run([]string{"rules", "add", "INVALID,test.invalid,NONE"}) == nil {
+		t.Fatal("invalid rule accepted")
+	}
+	custom, err = a.customRules()
+	check(err)
+	if len(custom) != 1 {
+		t.Fatal("invalid rule changed configuration")
+	}
+	check(a.run([]string{"rules", "remove", custom[0]}))
+	s, err := a.subscriptions()
+	check(err)
+	item := record{}
+	id, err := token()
+	check(err)
+	item.put("name", "local")
+	item.put("id", id)
+	item.put("kind", "snapshot")
+	s.items = append(s.items, item)
+	profile := []byte("proxies:\n  - {name: demo, type: http, server: 192.0.2.1, port: 8080}\nproxy-groups:\n  - {name: pick, type: select, proxies: [DIRECT, demo]}\nrules: [\"MATCH,pick\"]\n")
+	check(a.prepareProfile(s, item, "test.yaml", profile))
+	check(s.save())
+	check(a.run([]string{"switch", "local"}))
+	check(a.run([]string{"select", "demo", "--group", "pick"}))
+	c, err := a.connect()
+	check(err)
+	defer c.client.CloseIdleConnections()
+	c.client.Timeout = 2 * time.Second
+	selections, err := c.selections()
+	check(err)
+	if selections["pick"] != "demo" {
+		t.Fatal("selection mismatch")
+	}
+	check(a.run([]string{"mode", "--set", "direct"}))
+	check(a.run([]string{"log", "error"}))
+	check(a.run([]string{"traffic", "--json", "--interval", "0.2"}))
+	if os.Getenv("DOMINO_TEST_CLI") != "" {
+		cli := isolatedCLI(t)
+		cli.home = a.home
+		cli.json(`{"rule":"INVALID,example.invalid,NONE"}`, 3, "--input", "-", "--dry-run", "call", "rules.add")
+		cli.json(`{"rule":"DOMAIN,example.invalid,DIRECT"}`, 0, "--input", "-", "--dry-run", "call", "rules.add")
+		original, e := a.customRules()
+		if e != nil || len(original) != 0 {
+			t.Fatal("dry run changed rules")
+		}
+		cases := []struct{ op, input string }{
+			{"capabilities", "{}"}, {"status.get", `{"check_exit":false}`}, {"source.list", "{}"}, {"source.inspect", "{}"}, {"nodes.list", "{}"}, {"configs.list", "{}"}, {"mode.get", "{}"}, {"log-level.get", "{}"}, {"connections.list", "{}"}, {"traffic.sample", `{"interval":0.2}`}, {"rules.list", "{}"}, {"providers.list", "{}"}, {"delay.summary", `{"timeout":200}`}, {"delay.test", `{"node":"demo","timeout":200}`}, {"shell.status", "{}"}, {"tun.status", "{}"}, {"configs.add", `{"name":"another","url":"https://example.invalid/demo"}`}, {"configs.rename", `{"name":"another","new_name":"renamed"}`}, {"configs.set-url", `{"name":"renamed","url":"https://example.invalid/changed"}`}, {"configs.remove", `{"name":"renamed"}`}, {"configs.update_all", "{}"}, {"nodes.select", `{"group":"pick","node":"DIRECT"}`}, {"mode.set", `{"value":"rule"}`}, {"log-level.set", `{"value":"warning"}`}, {"shell.on", "{}"}, {"shell.off", "{}"}, {"operations.list", "{}"},
+		}
+		spec := protocolInfo()
+		for _, tc := range cases {
+			t.Run(tc.op, func(t *testing.T) {
+				cli.t = t
+				doc := cli.json(tc.input, 0, "--output=json", "--input", "-", "call", tc.op)
+				raw, err := json.Marshal(spec.Operations[tc.op]["result"])
+				if err != nil {
+					t.Fatal(err)
+				}
+				schema, err := jsonschema.CompileString("result.json", string(raw))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = schema.Validate(doc["data"]); err != nil {
+					t.Fatalf("response schema: %#v", err)
+				}
+			})
+		}
+	}
+	check(a.run([]string{"rollback"}))
+	s, err = a.subscriptions()
+	check(err)
+	if s.active != "" {
+		t.Fatal("rollback failed")
+	}
+}
+
+func TestPrivateLaunchAgent(t *testing.T) {
+	if runtime.GOOS != "darwin" || os.Getenv("DOMINO_TEST_LAUNCHD") != "1" {
+		t.Skip("requires an isolated launchd job on macOS")
+	}
+	cli := isolatedCLI(t)
+	a := newApp(cli.home)
+	root := filepath.Dir(a.data)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(copyFile(cli.path, filepath.Join(root, "cli/domino"), 0700))
+	check(makeApp(root))
+	check(copyFile(os.Getenv("DOMINO_TEST_CORE"), filepath.Join(root, "mihomo"), 0700))
+	api := freePort(t)
+	port := freePort(t)
+	for api == port {
+		port = freePort(t)
+	}
+	cfg := object{"external-controller": fmt.Sprintf("127.0.0.1:%d", api), "mixed-port": port, "secret": "local-fixture", "rules": []string{"MATCH,DIRECT"}}
+	config := filepath.Join(a.data, "config.json")
+	check(saveJSON(config, cfg))
+	id, e := token()
+	check(e)
+	label := "io.github.kjaebye.domino.test." + id
+	s := service{domain: fmt.Sprintf("gui/%d", os.Getuid()), label: label, path: filepath.Join(root, label+".plist")}
+	check(plist(s.path, launchSpec(s, root, config, filepath.Join(root, "fixture.log"))))
+	check(s.owned())
+	for i := 0; i < 2; i++ {
+		func() {
+			check(exec.Command("/bin/launchctl", "bootstrap", s.domain, s.path).Run())
+			defer func() { check(s.change("stop", false)) }()
+			check(a.ready())
+			if active, _ := s.state(); !active {
+				t.Fatal("not running")
+			}
+			if url := os.Getenv("DOMINO_TEST_LAN_URL"); url != "" {
+				if r := checkHTTP(url, port, false); r["ok"] != true {
+					b, _ := os.ReadFile(filepath.Join(root, "fixture.log"))
+					t.Fatalf("DIRECT check failed: %v %.3200s", r, b)
+				}
+			}
+		}()
+		if active, _ := s.state(); active {
+			t.Fatal("still running")
+		}
+	}
+}

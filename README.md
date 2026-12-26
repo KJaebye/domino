@@ -6,7 +6,7 @@
 
 # Domino
 
-当前分支正在准备 **1.3.0，尚未发布**。新增功能以本分支代码和变更记录为准，安装已发布的旧版本不会自动获得这些修改。
+本分支开发 **Domino 2.0.0-dev**。Go 版尚未发布，已有的 1.x 软件包仍使用原来的发行流程。下列命令针对本分支。
 
 **捕获本机代理，一键部署到另一台电脑，让翻墙像 domino 一样简单。**
 
@@ -22,47 +22,21 @@ domino user@192.168.1.10
 
 ## 快速开始
 
-支持 **macOS / Ubuntu**，需要 **Python 3.9+**。
-
-macOS 本机初始化还需要 Xcode Command Line Tools（缺少时运行 `xcode-select --install`），用于构建原生后台启动器。首次访问局域网时，请允许 **Domino** 的本地网络权限；已拒绝时可在“系统设置 → 隐私与安全性 → 本地网络”中开启。
+支持 macOS 和使用 systemd 的 Linux，提供 arm64 与 amd64 构建。运行原生 CLI 和管理 Mihomo 不需要 Python 或 Go 工具链。
 
 ### 1. 安装
 
-```bash
-pip install domino-proxy && domino-install
-```
-
-如果不能直接使用 pip 安装，改用 venv：
-
-Ubuntu 先安装环境依赖（macOS 跳过）：
+从源码构建需要 Go 1.19 或更新版本和 Make。先在项目目录运行下列命令。
 
 ```bash
-sudo apt update && sudo apt install -y python3-venv python3-pip curl
+make build
+./build/domino --version
+./build/domino --help
 ```
 
-然后创建并激活 venv，再安装：
+若只需管理远端，可直接使用 `./build/domino`。跨平台部署前运行 `make cross`，将目标平台的 CLI 保留在当前二进制旁边。
 
-```bash
-python3 -m venv ~/.venvs/domino
-source ~/.venvs/domino/bin/activate
-python -m pip install --upgrade domino-proxy
-domino --version
-```
-
-venv 安装后再运行 `domino-install`，由它下载 Mihomo 并配置本机服务。新开终端需先激活 venv。[详细说明](docs/DISTRIBUTION.md)
-
-完整安装会按平台默认设置补全：macOS 使用 Zsh，Ubuntu 使用 Bash；新开终端后，`domino sw` + Tab 即可补成 `domino switch`。安装前已打开的窗口需重开或加载一次。
-
-macOS 也可直接 `brew install KJaebye/tap/domino`；Ubuntu 22.04+（amd64 / arm64）可通过下载中心的签名 APT 源安装：
-
-```bash
-curl -fsSL https://downloads.oetree.cc/domino/domino.sources \
-  | sudo tee /etc/apt/sources.list.d/domino.sources >/dev/null
-sudo apt update
-sudo apt install domino-proxy
-```
-
-已使用 GitHub APT 源时，重新执行以上命令即可切换到下载中心。APT 安装后，需要本机代理时再以普通用户运行 `domino-install`。
+需要在本机安装服务时，运行 `./install.sh` 或 `./build/domino init`。它会安装 Mihomo、生成服务和终端配置。已有安装建议先备份，并在隔离环境验证迁移。首次访问局域网时，请允许 Domino 的本地网络权限。macOS 默认接入 Zsh，Ubuntu 默认接入 Bash。重开终端后可使用 `domino` 及 Tab 补全。
 
 ### 2. 准备配置
 
@@ -88,7 +62,7 @@ domino start
 
 ### 3. 部署到另一台电脑
 
-目标需要 **Linux、systemd、Python 3.9+、curl、tar**，以及可通过 SSH 登录并使用 sudo 的普通用户。
+目标需要 **Linux、systemd 和 tar**，以及可通过 SSH 登录并使用 sudo 的普通用户。
 
 ```bash
 domino user@192.168.1.10            # 等同于 domino user@192.168.1.10 deploy
@@ -96,9 +70,9 @@ domino user@192.168.1.10 status     # 查看服务与实际代理出网
 domino user@192.168.1.10 ui         # 交互管理这台电脑
 ```
 
-SSH 别名同样可用：`domino my-server deploy`。仅部署远端时，安装 PyPI 管理命令即可，无需先安装本机代理服务；更多选项见 [安装与部署](docs/USAGE.md#开始使用)。
+SSH 别名同样可用：`domino my-server deploy`。仅部署远端时，使用本地构建的 Go 命令即可，无需先安装本机代理服务；更多选项见 [安装与部署](docs/USAGE.md#开始使用)。
 
-部署以较新 CLI 兼容旧版本：目标旧版自动升级，目标新版保留、不降级，完成后核验目标命令的实际版本。pipx / 用户 venv 通过随包 wheel 离线同步。
+部署包携带匹配目标系统和架构的原生 CLI。跨平台部署前请运行 `make cross`。部署后可以用 `domino my-server status --json` 核对运行版本。
 
 远程部署完成后自动接通目标机的 GNOME 系统代理，无需另跑 `domino start`；终端代理策略保持独立。
 
@@ -154,11 +128,11 @@ domino [USER@IP] COMMAND [ARGS] [options]
 
 ## 卸载
 
-卸载本机运行环境，并移除 pip 安装的管理命令：
+先预览卸载范围，确认后再执行卸载。
 
 ```bash
-source ~/.venvs/domino/bin/activate
-domino uninstall && python -m pip uninstall domino-proxy
+domino uninstall --dry-run
+domino uninstall
 ```
 
 卸载远端使用 `domino USER@IP uninstall`；可先加 `--dry-run` 预览。卸载会确认删除内核、配置库和部署备份，并清理 `.bashrc` / `.zshrc` 中 Domino 的接入记录。完成后重新打开终端或重新 SSH 登录。更多说明见 [卸载指南](docs/USAGE.md#卸载与清理)。
@@ -198,7 +172,7 @@ Domino 需要有效的节点配置，不提供订阅，也不能仅凭一个代�
 | [参与开发](CONTRIBUTING.md) | 开发环境、测试和提交约定 |
 | [安全反馈](SECURITY.md) | 私密报告入口与脱敏要求 |
 
-开发环境可用 `python3 -m venv .venv`，再运行 `.venv/bin/python -m pip install -e .`。测试按改动范围运行；完整交付流程见开发文档。
+运行 `make test` 执行单元测试。设置 `DOMINO_TEST_CORE` 为独立测试用 Mihomo 可执行文件的绝对路径后，运行 `make verify` 执行静态检查、独立 CLI 测试、内核集成和竞态检测。macOS 可设置 `DOMINO_TEST_LAUNCHD=1` 测试临时 LaunchAgent，并通过 `DOMINO_TEST_LAN_URL` 指定受控直连测试地址。运行 `make package` 生成四个平台的原生压缩包及校验和。1.x 的 Python 源码、历史测试及发行脚本仅用于兼容性对照与旧版本维护。
 
 欢迎通过 [Issues](https://github.com/KJaebye/domino/issues) 反馈可复现的问题。请隐去订阅地址、控制密钥和节点凭据。
 

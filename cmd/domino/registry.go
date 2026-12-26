@@ -81,13 +81,13 @@ func (a *app) editProfile(command string, args []string) error {
 			machine = true
 		case "--url":
 			if len(args) == 0 || raw != "" || command != "add" && command != "set-url" {
-				return legacy
+				return errUsage
 			}
 			raw = args[0]
 			args = args[1:]
 		default:
 			if strings.HasPrefix(arg, "-") {
-				return legacy
+				return errUsage
 			}
 			values = append(values, arg)
 		}
@@ -97,11 +97,15 @@ func (a *app) editProfile(command string, args []string) error {
 		required = 2
 	}
 	if len(values) != required {
-		return legacy
+		return errUsage
 	}
 	if command == "add" || command == "set-url" {
 		if raw == "" {
-			return legacy
+			var err error
+			raw, err = promptSecret(a.tr("Subscription URL: ", "订阅地址："))
+			if err != nil {
+				return err
+			}
 		}
 		if !validURL(raw) {
 			return errors.New(a.tr("An HTTPS subscription URL without credentials is required", "请使用不含用户名和密码的 HTTPS 订阅地址"))

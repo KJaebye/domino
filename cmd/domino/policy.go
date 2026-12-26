@@ -13,6 +13,8 @@ import (
 	"strings"
 )
 
+var defaultExcludes = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"}
+
 func (a *app) policy(command string, args []string) error {
 	machine := len(args) > 0 && args[len(args)-1] == "--json"
 	if machine {
@@ -20,22 +22,17 @@ func (a *app) policy(command string, args []string) error {
 	}
 	action := "status"
 	if len(args) > 1 {
-		return legacy
+		return errUsage
 	}
 	if len(args) == 1 {
 		action = args[0]
 	}
-	if command == "tun" {
-		if action != "status" {
-			return legacy
-		}
-		return a.tunStatus(machine)
-	}
+
 	if action == "status" {
 		return a.shellPolicy(action, machine)
 	}
 	if action != "on" && action != "off" {
-		return legacy
+		return errUsage
 	}
 	return a.locked(func() error { return a.shellPolicy(action, machine) })
 }
@@ -76,17 +73,12 @@ func (a *app) shellPolicy(action string, machine bool) error {
 			}
 		}
 	}
-	available := false
-	if file, err := os.Open(filepath.Join(a.prefs, "proxy.env")); err == nil {
-		defer file.Close()
-		line, _ := bufio.NewReader(file).ReadString('\n')
-		info, err := os.Stat(filepath.Join(root, "cli/domino_shell.py"))
-		available = line == "# Managed by Domino shell integration v1\n" && err == nil && info.Mode().IsRegular()
-	}
+	summary := a.shellSummary(enabled)
 	if machine {
-		return output(object{"version": 1, "enabled": enabled, "scope": "user-policy", "policy_only": true, "current_shell_applied": false, "integration_available": available,
-			"note": "Policy only; source ~/.config/domino/proxy.env to activate integration. Existing IDE processes retain their environment."})
+		return output(summary)
 	}
+	available := summary["integration_available"].(bool)
+
 	if enabled {
 		fmt.Println(a.tr("Terminal proxy enabled", "终端代理策略已开启"))
 		if valid {
@@ -101,6 +93,20 @@ func (a *app) shellPolicy(action string, machine bool) error {
 	return nil
 }
 
+func (a *app) shellSummary(enabled bool) object {
+	root := filepath.Dir(a.data)
+	available := false
+	if file, err := os.Open(filepath.Join(a.prefs, "proxy.env")); err == nil {
+		defer file.Close()
+		line, _ := bufio.NewReader(file).ReadString('\n')
+		info, err := os.Stat(filepath.Join(root, "cli/domino"))
+
+		available = line == "# Managed by Domino shell integration v1\n" && err == nil && info.Mode().IsRegular()
+	}
+
+	return object{"version": 1, "enabled": enabled, "scope": "user-policy", "policy_only": true, "current_shell_applied": false, "integration_available": available,
+		"note": "Policy only; source ~/.config/domino/proxy.env to activate integration. Existing IDE processes retain their environment."}
+}
 func routeCount(device string) (int, error) {
 	total := 0
 	if runtime.GOOS == "darwin" {
@@ -131,10 +137,10 @@ func routeCount(device string) (int, error) {
 	return total, nil
 }
 
-func (a *app) tunStatus(machine bool) error {
+func (a *app) tunSummary() (object, error) {
 	path := filepath.Join(filepath.Dir(a.data), "tun-policy.json")
 	if err := noLinks(path); err != nil {
-		return err
+		return nil, err
 	}
 	var policy struct {
 		Version int
@@ -148,25 +154,25 @@ func (a *app) tunStatus(machine bool) error {
 		policy.Stack = "mixed"
 		policy.Exclude = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"}
 	} else if err != nil {
-		return err
+		return nil, err
 	}
 	if policy.Version != 1 || policy.Enabled == nil || policy.Exclude == nil || len(policy.Exclude) > 128 {
-		return errors.New("invalid TUN policy")
+		return nil, errors.New("invalid TUN policy")
 	}
 	switch policy.Stack {
 	case "system", "mixed", "gvisor":
 	default:
-		return errors.New("invalid TUN stack")
+		return nil, errors.New("invalid TUN stack")
 	}
 	exclude := []string{}
 	seen := map[string]bool{}
 	for _, value := range policy.Exclude {
 		_, network, err := net.ParseCIDR(value)
 		if err != nil {
-			return legacy
+			return nil, errUsage
 		}
 		if n, _ := network.Mask.Size(); n == 0 {
-			return errors.New("invalid TUN exclusion")
+			return nil, errors.New("invalid TUN exclusion")
 		}
 		if !seen[network.String()] {
 			exclude = append(exclude, network.String())
@@ -183,21 +189,28 @@ func (a *app) tunStatus(machine bool) error {
 	if present {
 		count, err = routeCount(device)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 	ready := *policy.Enabled && present && count > 0
+	return object{"version": 1, "enabled": *policy.Enabled, "stack": policy.Stack, "exclude": exclude, "supported": runtime.GOOS == "darwin" || runtime.GOOS == "linux", "device": device, "interface_present": present, "route_count": count, "ready": ready}, nil
+}
+func (a *app) tunStatus(machine bool) error {
+	summary, err := a.tunSummary()
+	if err != nil {
+		return err
+	}
 	if machine {
-		return output(object{"version": 1, "enabled": *policy.Enabled, "stack": policy.Stack, "exclude": exclude, "supported": runtime.GOOS == "darwin" || runtime.GOOS == "linux", "device": device, "interface_present": present, "route_count": count, "ready": ready})
+		return output(summary)
 	}
 	state := a.tr("Off", "关闭")
-	if *policy.Enabled {
+	if summary["enabled"] == true {
 		state = a.tr("Enabled, waiting for routes", "已开启，等待路由")
 	}
-	if ready {
+	if summary["ready"] == true {
 		state = a.tr("Ready", "已就绪")
 	}
-	fmt.Printf("TUN  %s  ·  %s  ·  %s\n", state, device, policy.Stack)
-	fmt.Println(a.tr("Excluded", "排除网段"), strings.Join(exclude, ", "))
+	fmt.Printf("TUN  %s  ·  %s  ·  %s\n", state, summary["device"], summary["stack"])
+	fmt.Println(a.tr("Excluded", "排除网段"), strings.Join(summary["exclude"].([]string), ", "))
 	return nil
 }

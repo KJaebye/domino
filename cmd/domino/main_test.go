@@ -87,8 +87,8 @@ func TestRejectExternalController(t *testing.T) {
 
 func TestNoPartialCommand(t *testing.T) {
 	a := newApp(t.TempDir())
-	for _, args := range [][]string{{"host", "list"}, {"mode", "--set", "direct", "--dry-run"}, {"select", "--group", "x"}, {"connections", "--all", "--close", "id"}, {"rules", "add", "test"}, {"list", "--output=json"}} {
-		if err := a.run(args); err != legacy {
+	for _, args := range [][]string{{"-bad-host", "list"}, {"mode", "--set", "direct", "--dry-run"}, {"select", "--group", "x"}, {"connections", "--all", "--close", "id"}, {"rules", "add", "test", "--unknown"}, {"list", "--output=json"}} {
+		if err := a.run(args); err != errUsage {
 			t.Fatalf("partially handled %q: %v", args, err)
 		}
 	}
@@ -146,5 +146,43 @@ func TestProfileLifecycle(t *testing.T) {
 	run("remove", "two")
 	if err := read(path, &registry); err != nil || len(registry.Items) != 0 {
 		t.Fatal("removal failed")
+	}
+}
+
+func TestProviderInventory(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/providers/proxies" {
+			t.Errorf("unexpected route %q", r.URL.Path)
+		}
+		w.Write([]byte(`{"providers":{"A":{"proxies":[{"name":"demo","type":"Http"}]},"B":{"proxies":[{"name":"demo","type":"Socks5"}]}}}`))
+	}))
+	defer server.Close()
+	c := controller{Address: strings.TrimPrefix(server.URL, "http://"), client: server.Client()}
+	nodes := map[string]proxy{"pick": {All: []string{"demo"}}}
+	if err := c.expandProviders(nodes); err != nil {
+		t.Fatal(err)
+	}
+	if nodes["A::demo"].delayPath != "/providers/proxies/A/demo/healthcheck" || nodes["B::demo"].Type != "Socks5" {
+		t.Fatal("lost provider identities")
+	}
+}
+func TestResourceBoundaries(t *testing.T) {
+	root := t.TempDir()
+	cert := filepath.Join(root, "client.pem")
+	if err := save(cert, []byte("fixture")); err != nil {
+		t.Fatal(err)
+	}
+	profile := map[string]any{"certificate": cert}
+	if packageCerts(profile, []string{root}, t.TempDir(), true) == nil {
+		t.Fatal("subscription read local resource")
+	}
+	if packageCerts(profile, []string{t.TempDir()}, t.TempDir(), false) == nil {
+		t.Fatal("accepted outside certificate")
+	}
+	if err := packageCerts(profile, []string{root}, t.TempDir(), false); err != nil || !strings.HasPrefix(str(profile["certificate"]), "certs/") {
+		t.Fatal("certificate was not packaged")
+	}
+	if _, err := sourceSelections(object{}, "fixture", options{"controller": "http://example.invalid"}); err == nil {
+		t.Fatal("remote source controller accepted")
 	}
 }

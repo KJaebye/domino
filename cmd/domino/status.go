@@ -3,15 +3,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -24,10 +24,10 @@ func query(program string, args ...string) (string, bool) {
 	return string(b), err == nil
 }
 
-func (a *app) systemProxy(port int) string {
+func (a *app) proxySummary(port int) object {
 	raw, ok := query("/usr/sbin/scutil", "--proxy")
 	if !ok {
-		return a.tr("Unknown", "未知")
+		return object{"routing": "unknown", "ports": []int{}}
 	}
 	fields := map[string]string{}
 	for _, line := range strings.Split(raw, "\n") {
@@ -37,14 +37,21 @@ func (a *app) systemProxy(port int) string {
 		}
 	}
 	if fields["ProxyAutoConfigEnable"] == "1" || fields["ProxyAutoDiscoveryEnable"] == "1" {
-		return "PAC"
+		return object{"routing": "pac", "ports": []int{}}
 	}
 	enabled, matched := 0, 0
+	ports := []int{}
+	seen := map[int]bool{}
 	for _, proto := range []string{"HTTP", "HTTPS", "SOCKS"} {
 		if fields[proto+"Enable"] != "1" {
 			continue
 		}
 		enabled++
+		n, _ := strconv.Atoi(fields[proto+"Port"])
+		if !seen[n] {
+			ports = append(ports, n)
+			seen[n] = true
+		}
 		switch strings.ToLower(fields[proto+"Proxy"]) {
 		case "localhost", "127.0.0.1", "::1":
 			if fields[proto+"Port"] == strconv.Itoa(port) {
@@ -52,16 +59,17 @@ func (a *app) systemProxy(port int) string {
 			}
 		}
 	}
+	sort.Ints(ports)
+	routing := "other"
 	switch {
 	case enabled == 0:
-		return a.tr("Off", "关闭")
+		routing = "off"
 	case matched == enabled:
-		return fmt.Sprintf("Domino 127.0.0.1:%d", port)
+		routing = "domino"
 	case matched > 0:
-		return a.tr("Mixed", "部分接入")
-	default:
-		return a.tr("Other proxy", "其他代理")
+		routing = "mixed"
 	}
+	return object{"routing": routing, "ports": ports}
 }
 
 func probe(port int, target string) (string, bool) {
@@ -96,83 +104,58 @@ func probe(port int, target string) (string, bool) {
 }
 
 func (a *app) status() error {
-	// Other service managers continue to use their existing status collectors.
-	if runtime.GOOS != "darwin" || filepath.Base(filepath.Dir(a.data)) != "domino" {
-		return legacy
-	}
-	root := filepath.Dir(a.data)
-	var tun, shell struct{ Enabled bool }
-	var config struct {
-		Port int `json:"mixed-port"`
-		Mode string
-	}
-	var manifest struct {
-		URL     string `json:"test_url"`
-		Pending bool   `json:"awaiting_subscription"`
-	}
-	if read(filepath.Join(root, "tun-policy.json"), &tun) != nil || tun.Enabled ||
-		read(filepath.Join(root, "shell-policy.json"), &shell) != nil ||
-		read(filepath.Join(root, "manifest.json"), &manifest) != nil || manifest.Pending ||
-		read(filepath.Join(a.data, "config.json"), &config) != nil {
-		return legacy
-	}
-	var marker struct{ ID string }
-	var registry struct{ Items []struct{ ID, Name string } }
-	profile := a.tr("Standalone", "独立配置")
-	if read(filepath.Join(a.data, "subscription.json"), &marker) == nil && read(filepath.Join(a.prefs, "subscriptions/index.json"), &registry) == nil {
-		for _, p := range registry.Items {
-			if p.ID == marker.ID {
-				profile = clean(p.Name)
-				break
-			}
-		}
-	}
-	const label = "local.domino.mihomo"
-	domain := fmt.Sprintf("gui/%d", os.Getuid())
-	state, ok := query("/bin/launchctl", "print", domain+"/"+label)
-	active := ok && strings.Contains(state, "state = running")
-	disabled, ok := query("/bin/launchctl", "print-disabled", domain)
-	if !ok {
-		return legacy
-	}
-	_, err := os.Stat(filepath.Join(a.home, "Library/LaunchAgents", label+".plist"))
-	auto := err == nil && !regexp.MustCompile(`"local\.domino\.mihomo"\s*=>\s*true`).MatchString(disabled)
-	service := a.tr("Stopped", "已停止")
-	if active {
-		service = a.tr("Running", "运行中")
-	}
-	if auto {
-		service += a.tr(" · Start at login", " · 登录时启动")
+	data, err := a.statusJSON(false)
+	if err != nil {
+		return err
 	}
 	fmt.Println("Domino  · ", a.tr("Runtime status", "运行状态"))
+	if data["installed"] != true {
+		fmt.Println(a.tr("Not installed", "尚未安装运行环境"))
+		return nil
+	}
+	fmt.Println("  CLI", version, " · Mihomo", clean(str(data["version"])))
+	if data["cli_mismatch"] == true {
+		fmt.Println(a.tr("Installed CLI build differs", "已安装的 CLI 与当前构建不同"), data["runtime_cli_build"])
+	}
+	service := a.tr("Stopped", "已停止")
+	if data["active"] == true {
+		service = a.tr("Running", "运行中")
+	}
+	if data["enabled"] == true {
+		service += a.tr(" · Start at login", " · 自动启动")
+	}
 	fmt.Println(" ", a.tr("Service", "服务"), " ", service)
-	fmt.Println(" ", a.tr("System proxy", "系统代理"), " ", a.systemProxy(config.Port))
-	policy := a.tr("Manual", "手动")
-	if shell.Enabled {
-		policy = a.tr("Auto", "自动")
+	port := data["proxy_port"].(int)
+	proxy := data["system_proxy"].(object)
+	fmt.Println(" ", a.tr("System proxy", "系统代理"), " ", proxy["routing"], proxy["ports"])
+	shell := data["shell_proxy"].(object)
+	tun := data["tun"].(object)
+	fmt.Println(" ", a.tr("Shell policy", "终端策略"), " ", shell["enabled"], " · TUN", tun["enabled"])
+	profile := str(data["subscription"])
+	if profile == "" {
+		profile = a.tr("Standalone", "独立配置")
 	}
-	fmt.Println(" ", a.tr("Shell policy", "终端策略"), " ", policy, " · TUN", a.tr("Off", "关闭"))
-	if active {
-		c, err := a.connect()
-		if err != nil {
-			return err
-		}
-		defer c.client.CloseIdleConnections()
-		var live struct{ Mode string }
-		if err = c.request("GET", "/configs", nil, &live); err != nil {
-			return err
-		}
-		config.Mode = live.Mode
+	fmt.Println(" ", a.tr("Profile", "配置"), " ", clean(profile), " · ", clean(str(data["mode"])))
+	if data["awaiting_subscription"] == true {
+		fmt.Println(a.tr("Awaiting subscription", "待添加订阅"))
+		return nil
 	}
-	fmt.Println(" ", a.tr("Profile", "配置"), " ", profile, " · ", clean(config.Mode))
-	if active {
-		fmt.Println(" ", a.tr("Checking proxy connectivity…", "正在检查代理连通性…"))
-		country, healthy := probe(config.Port, manifest.URL)
-		if healthy {
-			fmt.Println(" ●", a.tr("Proxy connectivity verified", "代理连接正常"), country)
-		} else {
-			fmt.Println(" ○", a.tr("Connectivity check failed", "连通检查未通过"))
-		}
+	if data["active"] != true {
+		return nil
+	}
+	if data["controller_reachable"] != true {
+		return errors.New("Mihomo controller unreachable")
+	}
+	var manifest struct {
+		URL string `json:"test_url"`
+	}
+	read(filepath.Join(filepath.Dir(a.data), "manifest.json"), &manifest)
+	fmt.Println(" ", a.tr("Checking proxy connectivity…", "正在检查代理连通性…"))
+	country, healthy := probe(port, manifest.URL)
+	if healthy {
+		fmt.Println(" ●", a.tr("Proxy connectivity verified", "代理连接正常"), country)
+	} else {
+		fmt.Println(" ○", a.tr("Connectivity check failed", "连通检查未通过"))
 	}
 	return nil
 }

@@ -14,7 +14,6 @@ import (
 
 type options map[string]string
 
-// Leave unported option combinations to the existing parser as a whole.
 func parse(command string, args []string) (options, error) {
 	allowed := map[string]string{
 		"mode": "set", "log": "set", "log-level": "set", "nodes": "group", "select": "group node",
@@ -29,34 +28,34 @@ func parse(command string, args []string) (options, error) {
 			continue
 		}
 		if !strings.HasPrefix(arg, "--") {
-			return nil, legacy
+			return nil, errUsage
 		}
 		key := arg[2:]
 		if key == "" || strings.ContainsAny(key, " =") || opts[key] != "" {
-			return nil, legacy
+			return nil, errUsage
 		}
 		if key == "json" && command != "select" {
 			opts[key] = "yes"
 			continue
 		}
 		if !strings.Contains(" "+allowed[command]+" ", " "+key+" ") {
-			return nil, legacy
+			return nil, errUsage
 		}
 		if key == "all" {
 			opts[key] = "yes"
 			continue
 		}
 		if len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "--") {
-			return nil, legacy
+			return nil, errUsage
 		}
 		opts[key] = args[0]
 		args = args[1:]
 	}
 	if command == "select" && (opts["group"] == "" || opts["node"] == "") {
-		return nil, legacy
+		return nil, errUsage
 	}
 	if opts["all"] != "" && opts["close"] != "" {
-		return nil, legacy
+		return nil, errUsage
 	}
 	return opts, nil
 }
@@ -87,7 +86,7 @@ func (a *app) manage(command string, args []string) error {
 		case "providers":
 			return c.providers(opts)
 		}
-		return legacy
+		return errUsage
 	}
 	if opts["set"] != "" || command == "select" || opts["update"] != "" {
 		return a.locked(run)
@@ -96,9 +95,12 @@ func (a *app) manage(command string, args []string) error {
 }
 
 type proxy struct {
-	Type string
-	All  []string
-	Now  *string
+	Name      string
+	Provider  string `json:"provider-name"`
+	delayPath string
+	Type      string
+	All       []string
+	Now       *string
 }
 
 func names[T any](items map[string]T) []string {
@@ -164,6 +166,9 @@ func (c *controller) nodes(opts options) error {
 	if err := c.request("GET", "/configs", nil, &config); err != nil {
 		return err
 	}
+	if err := c.expandProviders(result.Proxies); err != nil {
+		return err
+	}
 	groups, nodes := []object{}, []object{}
 	for _, name := range names(result.Proxies) {
 		p := result.Proxies[name]
@@ -173,11 +178,6 @@ func (c *controller) nodes(opts options) error {
 		if p.All != nil {
 			if name == "GLOBAL" && group == "" && config.Mode != "global" {
 				continue
-			}
-			for _, member := range p.All {
-				if _, ok := result.Proxies[member]; !ok {
-					return legacy
-				}
 			}
 			groups = append(groups, object{"name": name, "type": p.Type, "current": p.Now, "choices": p.All, "selectable": selectable(p.Type)})
 		} else {
@@ -305,7 +305,7 @@ func (c *controller) providers(opts options) error {
 		route = "/providers/rules"
 	case "", "proxy":
 	default:
-		return legacy
+		return errUsage
 	}
 	var data struct{ Providers map[string]object }
 	if err := c.request("GET", route, nil, &data); err != nil {
@@ -344,6 +344,64 @@ func (c *controller) providers(opts options) error {
 	}
 	if opts["json"] != "" {
 		return output(rows)
+	}
+	return nil
+}
+
+func (c *controller) expandProviders(live map[string]proxy) error {
+	missing := false
+	for _, item := range live {
+		for _, name := range item.All {
+			if _, ok := live[name]; !ok {
+				missing = true
+				break
+			}
+		}
+	}
+	if !missing {
+		return nil
+	}
+	var data struct {
+		Providers map[string]struct {
+			VehicleType string
+			Proxies     []proxy
+		}
+	}
+	if err := c.request("GET", "/providers/proxies", nil, &data); err != nil {
+		if err.Error() == "Mihomo HTTP 404" {
+			return nil
+		}
+		return err
+	}
+	members := map[string][]proxy{}
+	for _, name := range names(data.Providers) {
+		entry := data.Providers[name]
+		for _, node := range entry.Proxies {
+			if old, ok := live[node.Name]; ok && (old.Provider == name || strings.EqualFold(entry.VehicleType, "compatible")) {
+				continue
+			}
+			p, e := segment(name)
+			if e != nil {
+				continue
+			}
+			n, e := segment(node.Name)
+			if e != nil {
+				continue
+			}
+			node.Provider = name
+			node.delayPath = "/providers/proxies/" + p + "/" + n + "/healthcheck"
+			members[node.Name] = append(members[node.Name], node)
+		}
+	}
+	for name, nodes := range members {
+		_, collision := live[name]
+		for _, node := range nodes {
+			label := name
+			if collision || len(nodes) > 1 {
+				label = node.Provider + "::" + name
+			}
+			live[label] = node
+		}
 	}
 	return nil
 }
