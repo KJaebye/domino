@@ -858,16 +858,26 @@ func (a *app) agent(args []string) int {
 }
 
 func isMachine(args []string) bool {
-	uninstall := false
-	for _, word := range args {
-		if word == "uninstall" {
-			uninstall = true
-			break
-		}
+	if len(args) == 0 || args[0] == "completion" {
+		return false
 	}
+	command := func(name string) bool { return args[0] == name || len(args) > 1 && args[1] == name }
 	for i, v := range args {
-		if v == "--output=json" || v == "--output" && i+1 < len(args) && args[i+1] == "json" || v == "--protocol-version" || v == "--non-interactive" || v == "--input" || v == "--if-revision" || v == "--request-id" || v == "--dry-run" && !uninstall {
+		key, value, inline := strings.Cut(v, "=")
+		switch key {
+		case "--output":
+			if !inline && i+1 < len(args) {
+				value = args[i+1]
+			}
+			if i == 0 || value == "json" && !command("export") {
+				return true
+			}
+		case "--protocol-version", "--non-interactive", "--input", "--if-revision", "--request-id":
 			return true
+		case "--dry-run":
+			if !command("uninstall") {
+				return true
+			}
 		}
 	}
 	return false

@@ -210,3 +210,16 @@ func TestReadOnlyListRejectsLegacyMutations(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentFlagForms(t *testing.T) {
+	for _, command := range []string{"export --output=json", "host export --output json", "uninstall --dry-run", "host uninstall --dry-run", "completion --input", "export --output config.json"} {
+		if isMachine(strings.Fields(command)) {
+			t.Error(command)
+		}
+	}
+	c := isolatedCLI(t)
+	c.json("{}", 0, "--input=-", "call", "configs.list")
+	for _, command := range []string{"--output=bad list", "--request-id=abc list", "--protocol-version=2 status", "--if-revision=abc list", "--dry-run=no list", "--non-interactive=false list"} {
+		c.json("", 2, strings.Fields(command)...)
+	}
+}
