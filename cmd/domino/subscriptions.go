@@ -72,29 +72,74 @@ func (s *subscriptions) find(name string) record {
 func (s *subscriptions) cache(item record) string {
 	return filepath.Join(filepath.Dir(s.index), "cache", item.text("revision"))
 }
-func usageHeader(item record, value string) {
-	usage := map[string]uint64{}
-	for _, pair := range strings.Split(value, ";") {
-		key, text, ok := strings.Cut(strings.TrimSpace(pair), "=")
-		if !ok {
+func parseUsage(value string) map[string]uint64 {
+	if len(value) > 8192 {
+		return nil
+	}
+	counters := map[string]uint64{}
+	for _, field := range strings.Split(value, ";") {
+		key, text, ok := strings.Cut(field, "=")
+		key = strings.ToLower(strings.TrimSpace(key))
+		text = strings.TrimSpace(text)
+		switch key {
+		case "upload", "download", "total", "expire":
+		default:
 			continue
 		}
+		if !ok || len(text) == 0 || len(text) > 20 || strings.Trim(text, "0123456789") != "" {
+			if key == "expire" {
+				continue
+			}
+			return nil
+		}
 		n, err := strconv.ParseUint(text, 10, 64)
-		if err == nil {
-			usage[key] = n
+		if _, dup := counters[key]; dup || err != nil {
+			return nil
+		}
+		counters[key] = n
+	}
+	for _, key := range []string{"upload", "download", "total"} {
+		if _, ok := counters[key]; !ok {
+			return nil
 		}
 	}
+	return counters
+}
+func usageHeader(item record, value string) {
 	item.put("usage_checked_at", time.Now().UTC().Format(time.RFC3339))
 	delete(item, "usage_error")
-	for _, key := range []string{"upload", "download", "total"} {
-		if _, ok := usage[key]; !ok {
-			delete(item, "usage")
-			return
-		}
-	}
-	item["usage"], _ = json.Marshal(usage)
+	item["usage"], _ = json.Marshal(parseUsage(value))
 }
-func (a *app) prepareProfile(s *subscriptions, item record, file string, raw []byte) error {
+func (s *subscriptions) refreshUsage(fetch func(string) (string, error)) error {
+	type response struct {
+		value string
+		err   error
+	}
+	memo := map[string]response{}
+	for _, item := range s.items {
+		raw := s.subscriptionURL(item)
+		if raw == "" {
+			item.put("usage_error", "no_subscription")
+			delete(item, "usage")
+			continue
+		}
+		r, ok := memo[raw]
+		if !ok {
+			r.value, r.err = fetch(raw)
+			memo[raw] = r
+		}
+		if r.err != nil {
+			item.put("usage_error", "request_failed")
+			continue
+		}
+		usageHeader(item, r.value)
+	}
+	if len(s.items) == 0 {
+		return nil
+	}
+	return s.save()
+}
+func (a *app) prepareProfile(s *subscriptions, item record, file string, raw []byte, settings ...options) error {
 	profile, err := document(raw)
 	if err != nil {
 		return err
@@ -117,13 +162,16 @@ func (a *app) prepareProfile(s *subscriptions, item record, file string, raw []b
 		}
 	}()
 	online := item.text("kind") == "subscription"
-	total, err := materialize(profile, filepath.Dir(file), root, online)
+	total, err := materialize(profile, filepath.Dir(file), root, online, settings...)
 	if err != nil {
 		return err
 	}
 	kind := "file"
 	if online {
 		kind = "subscription"
+	}
+	if err = a.copyGeo(profile, root, filepath.Dir(file), online, settings...); err != nil {
+		return err
 	}
 	if err = writeSource(root, profile, raw, file, kind); err != nil {
 		return err
@@ -132,6 +180,10 @@ func (a *app) prepareProfile(s *subscriptions, item record, file string, raw []b
 	if err != nil {
 		return err
 	}
+	// Preserve the source mode on disk, but derive a usable runtime for direct-mode subscriptions.
+	if profile["mode"] == "direct" {
+		profile["mode"] = "rule"
+	}
 	config, err := independent(profile, 17897, "127.0.0.1:19090", secret)
 	if err != nil {
 		return err
@@ -139,6 +191,23 @@ func (a *app) prepareProfile(s *subscriptions, item record, file string, raw []b
 	if err = saveJSON(filepath.Join(root, "config.json"), config); err != nil {
 		return err
 	}
+	body, e := os.ReadFile(filepath.Join(root, "config.json"))
+	if e != nil {
+		return e
+	}
+	core := filepath.Join(filepath.Dir(a.data), "mihomo")
+	if len(settings) > 0 && settings[0]["core"] != "" {
+		core = a.expand(settings[0]["core"])
+	}
+	if e = validateWithCore(core, root, body); e != nil {
+		return e
+	}
+	meta, e := verifySource(filepath.Join(root, "source"))
+	if e != nil {
+		return e
+	}
+	item.put("source_identity", meta.text("identity"))
+	item.put("source_digest", meta.text("snapshot_digest"))
 	item.put("revision", rev)
 	item.put("updated_at", time.Now().UTC().Format(time.RFC3339))
 	item["node_count"], _ = json.Marshal(total)
@@ -178,6 +247,9 @@ func (a *app) applyProfile(s *subscriptions, item record) error {
 	if err := noLinks(root, filepath.Join(root, "config.json")); err != nil {
 		return err
 	}
+	if _, e := verifySource(filepath.Join(root, "source")); e != nil {
+		return e
+	}
 	data, err := os.ReadFile(filepath.Join(root, "config.json"))
 	if err != nil {
 		return err
@@ -198,6 +270,9 @@ func (a *app) applyProfile(s *subscriptions, item record) error {
 	defer c.client.CloseIdleConnections()
 	var live record
 	if err = c.request("GET", "/configs", nil, &live); err != nil {
+		return err
+	}
+	if err = applyTun(config, tunPolicy{}, nil); err != nil {
 		return err
 	}
 	for _, k := range []string{"mixed-port", "external-controller", "secret", "tun"} {
@@ -321,29 +396,46 @@ func (a *app) applyProfile(s *subscriptions, item record) error {
 	_, err = a.commitConfig("subscription", c, files, previous, selected)
 	return err
 }
-func (a *app) refresh(s *subscriptions, item record, activate, usageOnly bool) error {
-	raw := item.text("url")
+func (a *app) refresh(s *subscriptions, item record, activate bool) error {
+	raw := s.subscriptionURL(item)
+	if !validURL(raw) {
+		return errors.New(a.tr("Snapshot has no subscription URL", "快照没有订阅地址"))
+	}
 	data, headers, err := download(raw)
 	if err != nil {
-		if usageOnly {
-			item.put("usage_error", "request_failed")
-			if e := s.save(); e != nil {
-				return e
-			}
-		}
 		return err
 	}
-	usageHeader(item, headers.Get("Subscription-Userinfo"))
-	if usageOnly {
-		return s.save()
+	if item.text("kind") == "snapshot" {
+		item.put("kind", "subscription")
+		item.put("url", raw)
+		delete(item, "source_identity")
+		delete(item, "source_digest")
 	}
+	usageHeader(item, headers.Get("Subscription-Userinfo"))
 	if err = a.prepareProfile(s, item, raw, data); err != nil {
 		return err
 	}
 	if activate {
-		return a.applyProfile(s, item)
+		err = a.applyProfile(s, item)
+	} else {
+		err = s.save()
 	}
-	return s.save()
+	if err != nil {
+		// A failed reload may have left a recovery journal. Only discard an
+		// unreferenced candidate after confirming the index on disk.
+		if disk, e := a.subscriptions(); e == nil {
+			referenced := false
+			for _, v := range disk.items {
+				if v.text("revision") == item.text("revision") {
+					referenced = true
+				}
+			}
+			if !referenced {
+				os.RemoveAll(s.cache(item))
+			}
+		}
+	}
+	return err
 }
 func (a *app) subscriptionCommand(command string, args []string) error {
 	machine := false
@@ -367,7 +459,16 @@ func (a *app) subscriptionCommand(command string, args []string) error {
 		if err != nil {
 			return err
 		}
-		if command == "refresh" || command == "update" && name == "all" {
+		if command == "refresh" {
+			if err = s.refreshUsage(func(raw string) (string, error) {
+				_, headers, e := download(raw)
+				return headers.Get("Subscription-Userinfo"), e
+			}); err != nil {
+				return err
+			}
+			return a.list(machine)
+		}
+		if command == "update" && name == "all" {
 			failed := 0
 			results := []object{}
 			for _, old := range s.items {
@@ -375,7 +476,7 @@ func (a *app) subscriptionCommand(command string, args []string) error {
 				if item == nil || item.text("url") == "" {
 					continue
 				}
-				if err = a.refresh(s, item, item.text("id") == s.active, command == "refresh"); err != nil {
+				if err = a.refresh(s, item, item.text("id") == s.active); err != nil {
 					results = append(results, object{"id": item.text("id"), "name": item.text("name"), "ok": false, "effect": "unknown"})
 					failed++
 					s, err = a.subscriptions()
@@ -413,16 +514,16 @@ func (a *app) subscriptionCommand(command string, args []string) error {
 			if command == "switch" && item.text("revision") != "" {
 				err = a.applyProfile(s, item)
 			} else {
-				err = a.refresh(s, item, command == "switch" || item.text("id") == s.active, false)
+				err = a.refresh(s, item, command == "switch" || item.text("id") == s.active)
 			}
 			if err != nil {
 				return err
 			}
 		}
-		if machine || command == "refresh" {
+		if machine {
 			return a.list(machine)
 		}
-		fmt.Println("✓", command, clean(name))
+		fmt.Println("✓", strings.TrimSuffix(command, "-one"), clean(name))
 		return nil
 	})
 }

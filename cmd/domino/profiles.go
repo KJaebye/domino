@@ -31,7 +31,7 @@ type profile struct {
 	UsageError                    *string `json:"usage_error"`
 	Usage                         *struct {
 		Upload, Download, Total *uint64
-		Expire                  int64
+		Expire                  uint64
 	}
 }
 
@@ -42,6 +42,9 @@ func (p profile) summary() object {
 	}
 	used, total := *u.Upload+*u.Download, *u.Total
 	result := object{"upload_bytes": *u.Upload, "download_bytes": *u.Download, "used_bytes": used, "total_bytes": total, "remaining_bytes": nil, "percent_used": nil, "status": "unknown", "checked_at": p.Checked, "age_seconds": nil, "freshness": "unknown", "expired": false, "expires_at": nil}
+	if used < *u.Upload {
+		return nil
+	}
 	if total > 0 {
 		percent := float64(used) * 100 / float64(total)
 		status := "normal"
@@ -75,8 +78,8 @@ func (p profile) summary() object {
 		result["freshness"] = "stale"
 	}
 	if u.Expire > 0 && u.Expire <= 253402300799 {
-		result["expires_at"] = time.Unix(u.Expire, 0).UTC().Format("2006-01-02T15:04:05-07:00")
-		result["expired"] = u.Expire <= time.Now().Unix()
+		result["expires_at"] = time.Unix(int64(u.Expire), 0).UTC().Format("2006-01-02T15:04:05-07:00")
+		result["expired"] = int64(u.Expire) <= time.Now().Unix()
 	}
 	return result
 }
@@ -124,8 +127,11 @@ func (a *app) list(machine bool) error {
 		if usage := p.summary(); usage != nil {
 			fmt.Printf("  %.2f / %.2f GiB", float64(usage["used_bytes"].(uint64))/(1<<30), float64(*p.Usage.Total)/(1<<30))
 			if usage["stale"] == true {
-				fmt.Print(a.tr(" (stale)", "（已过期）"))
+				fmt.Print(a.tr(" (cached)", "（缓存）"))
 			}
+		}
+		if p.Checked != nil && p.summary() == nil {
+			fmt.Print(a.tr(" Usage unavailable", " 未提供流量"))
 		}
 		fmt.Println()
 	}

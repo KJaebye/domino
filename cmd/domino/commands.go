@@ -92,3 +92,57 @@ func isCommand(word string) bool {
 	}
 	return false
 }
+
+// configFlags keeps the original flags available alongside the top-level verbs.
+// In particular, --update all refers to a profile literally named "all".
+func (a *app) configFlags(args []string) error {
+	opts, pos, e := arguments(args, "update-all refresh-usage json", "add update use remove rename set-url import-current url new-name")
+	if e != nil || len(pos) != 0 {
+		return errUsage
+	}
+	action := ""
+	for _, k := range strings.Fields("add update use remove rename set-url import-current update-all refresh-usage") {
+		if opts[k] == "" {
+			continue
+		}
+		if action != "" {
+			return errUsage
+		}
+		action = k
+	}
+	if opts["url"] != "" && action != "add" && action != "set-url" || (opts["new-name"] != "") != (action == "rename") {
+		return errUsage
+	}
+	machine := opts["json"] != ""
+	values := []string{opts[action]}
+	if opts["new-name"] != "" {
+		values = append(values, opts["new-name"])
+	}
+	if opts["url"] != "" {
+		values = append(values, "--url", opts["url"])
+	}
+	if machine {
+		values = append(values, "--json")
+	}
+	switch action {
+	case "":
+		return a.list(machine)
+	case "import-current":
+		if e = a.snapshotCurrent(opts[action]); e != nil {
+			return e
+		}
+		return a.list(machine)
+	case "use":
+		return a.subscriptionCommand("switch", values)
+	case "update":
+		return a.subscriptionCommand("update-one", values)
+	case "refresh-usage", "update-all":
+		values[0] = "all"
+		if action == "refresh-usage" {
+			return a.subscriptionCommand("refresh", values)
+		}
+		return a.subscriptionCommand("update", values)
+	default:
+		return a.editProfile(action, values)
+	}
+}

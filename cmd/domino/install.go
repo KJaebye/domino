@@ -193,6 +193,9 @@ func (a *app) stage(root string, opts options) error {
 		}
 	}
 	data := filepath.Join(root, "data")
+	if _, err := verifySource(filepath.Join(data, "source")); err != nil {
+		return err
+	}
 	path := filepath.Join(data, "config.json")
 	var cfg record
 	if err := read(path, &cfg); err != nil {
@@ -251,6 +254,10 @@ func (a *app) install(args []string) error {
 	if err != nil || len(pos) != 0 {
 		return errUsage
 	}
+	return a.installOptions(opts, nil)
+}
+func (a *app) installOptions(opts options, source *capturedSource) error {
+	var err error
 	parent := filepath.Dir(filepath.Dir(a.data))
 	if err = os.MkdirAll(parent, 0700); err != nil {
 		return err
@@ -277,7 +284,7 @@ func (a *app) install(args []string) error {
 		}
 	} else {
 		opts["skip-live"] = "yes"
-		if err = a.prepareBundle(stage, runtime.GOOS, runtime.GOARCH, opts); err != nil {
+		if err = a.prepareFrozenBundle(stage, runtime.GOOS, runtime.GOARCH, opts, source); err != nil {
 			return err
 		}
 	}

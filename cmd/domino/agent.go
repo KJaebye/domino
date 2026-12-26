@@ -135,7 +135,7 @@ func translateAgent(args []string, p object) (string, error) {
 	if cmd == "call" && len(args) == 2 {
 		return args[1], nil
 	}
-	opts, values, err := arguments(args[1:], "json all custom batch", "node group name set lines limit match kind update close interval config timeout url backup service stack exclude")
+	opts, values, err := arguments(args[1:], "json all custom batch", "node group name set lines limit match kind update close interval config timeout url backup service stack exclude source")
 	if err != nil {
 		return "", err
 	}
@@ -153,6 +153,11 @@ func translateAgent(args []string, p object) (string, error) {
 			p[k] = true
 		case "set":
 			p["value"] = v
+		case "source":
+			if cmd != "scan" {
+				return "", errUsage
+			}
+			p["path"] = v
 		case "close":
 			p["id"] = v
 		case "update":
@@ -178,6 +183,12 @@ func translateAgent(args []string, p object) (string, error) {
 	case "status":
 		return "status.get", nil
 	case "scan":
+		if len(values) != 0 {
+			return "", errUsage
+		}
+		if p["path"] != nil {
+			return "source.inspect", nil
+		}
 		return "source.list", nil
 	case "list":
 		return "configs.list", nil
@@ -274,6 +285,9 @@ func (a *app) operationArgs(op string, p object) ([]string, error) {
 			}
 			if name == "" {
 				return nil, errUsage
+			}
+			if verb == "update" && name == "all" {
+				return []string{"configs", "--update=all", "--json"}, nil
 			}
 			args = append(args, name)
 			if verb == "rename" {

@@ -11,124 +11,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
-func (a *app) capture(args []string) error {
-	opts, pos, err := arguments(args, sourceFlags, sourceValues)
-	if err != nil || len(pos) > 1 || len(pos) == 1 && (pos[0] != "all" || opts["source"] != "") {
-		return errUsage
-	}
-	paths := a.sources()
-	if opts["source"] != "" {
-		paths = []string{a.expand(opts["source"])}
-	}
-	if len(paths) == 0 {
-		return errors.New(a.tr("No local profiles found", "未发现本地配置"))
-	}
-	if len(pos) == 0 {
-		selected, err := a.choose(a.tr("Profile", "配置"), paths, "")
-		if err != nil {
-			return err
-		}
-		paths = []string{selected}
-	}
-	if err = confirm(a.tr("Import profiles and start Domino?", "导入配置并启动 Domino？"), opts); err != nil {
-		return err
-	}
-	_, statErr := os.Stat(filepath.Join(a.data, "config.json"))
-	initial := os.IsNotExist(statErr)
-	if initial {
-		initArgs := []string{"--source", paths[0]}
-		if meta, e := vergeProfile(paths[0]); e == nil {
-			initArgs = append(initArgs, "--name", meta.name)
-		}
-		if opts["no-shell-env"] != "" {
-			initArgs = append(initArgs, "--no-shell-env")
-		}
-		for _, key := range []string{"core", "proxy-port", "api-port", "test-url", "mihomo-version", "controller", "controller-socket", "local-proxy", "resource-dir"} {
-			if opts[key] != "" {
-				initArgs = append(initArgs, "--"+key, opts[key])
-			}
-		}
-		if opts["batch"] != "" {
-			initArgs = append(initArgs, "--batch")
-		}
-		if err = a.install(initArgs); err != nil {
-			return err
-		}
-	}
-	err = a.locked(func() error {
-		s, err := a.subscriptions()
-		if err != nil {
-			return err
-		}
-		for i, file := range paths {
-			if initial && i == 0 {
-				continue
-			}
-			data, err := os.ReadFile(file)
-			if err != nil {
-				return err
-			}
-			hash := digest(data)
-			duplicate := false
-			for _, v := range s.items {
-				if v.text("source_digest") == hash {
-					duplicate = true
-					break
-				}
-			}
-			if duplicate {
-				continue
-			}
-			name := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
-			if name == "config" {
-				name = filepath.Base(filepath.Dir(file))
-			}
-			meta, _ := vergeProfile(file)
-			if meta.name != "" {
-				name = meta.name
-			}
-			if !validName(name) {
-				name = "Domino"
-			}
-			base := name
-			for n := 2; s.find(name) != nil; n++ {
-				name = fmt.Sprintf("%s %d", base, n)
-			}
-			id, err := token()
-			if err != nil {
-				return err
-			}
-			item := record{}
-			item.put("name", name)
-			item.put("id", id)
-			item.put("kind", "snapshot")
-			item.put("source_digest", hash)
-			if err = a.prepareProfile(s, item, file, data); err != nil {
-				return err
-			}
-
-			s.items = append(s.items, item)
-			if err = s.save(); err != nil {
-				return err
-			}
-			fmt.Println("✓", clean(name))
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	var flags []string
-	if opts["batch"] != "" {
-		flags = []string{"--batch"}
-	}
-	return a.serviceCommand("start", flags)
-}
 func (a *app) registerInstalled(opts options) error {
 	file := filepath.Join(a.data, "config.json")
 	var manifest record
@@ -163,36 +50,39 @@ func (a *app) registerInstalled(opts options) error {
 	if !validName(name) {
 		return errors.New("invalid profile name")
 	}
-	item := s.find(name)
-	hash := manifest.text("source_digest")
-	if hash != "" && rawURL == "" {
-		for _, existing := range s.items {
-			if existing.text("source_digest") == hash && existing.text("kind") == "snapshot" {
-				item = existing
-				break
-			}
-		}
+	meta, e := verifySource(filepath.Join(a.data, "source"))
+	if e != nil {
+		return e
 	}
-	if item != nil && (rawURL == "" && (hash == "" || item.text("source_digest") != hash) || item.text("url") != rawURL) {
-		base := name
-		for i := 2; s.find(name) != nil; i++ {
-			name = fmt.Sprintf("%s %d", base, i)
+	var item record
+	for _, existing := range s.items {
+		if rawURL != "" && existing.text("url") == rawURL || rawURL == "" && meta != nil && existing.text("kind") == "snapshot" && existing.text("source_identity") == meta.text("identity") {
+			item = existing
+			break
 		}
-		item = nil
 	}
 	if item == nil {
-		id, err := token()
-		if err != nil {
-			return err
+		if rawURL == "" && manifest.text("name") == "" && meta.text("profile_name") != "" {
+			name = meta.text("profile_name")
+		}
+		name, e = s.uniqueName(name)
+		if e != nil {
+			return e
+		}
+		id, e := token()
+		if e != nil {
+			return e
 		}
 		item = record{}
 		item.put("id", id)
 		item.put("name", name)
 		s.items = append(s.items, item)
 	}
-	if hash != "" {
-		item.put("source_digest", hash)
+	if meta != nil {
+		item.put("source_digest", meta.text("snapshot_digest"))
+		item.put("source_identity", meta.text("identity"))
 	}
+	item.put("updated_at", time.Now().UTC().Format(time.RFC3339))
 	item.put("kind", "snapshot")
 	if rawURL != "" {
 		item.put("url", rawURL)
@@ -218,6 +108,14 @@ func (a *app) registerInstalled(opts options) error {
 		return err
 	}
 	delete(files, filepath.Join(s.cache(item), "cache.db"))
+	var baseline []string
+	if err = read(filepath.Join(a.data, "rules-base.json"), &baseline); err != nil {
+		return err
+	}
+	profile["rules"] = baseline
+	if err = files.put(filepath.Join(s.cache(item), "config.json"), profile); err != nil {
+		return err
+	}
 	if err = files.write(); err != nil {
 		return err
 	}
@@ -325,25 +223,38 @@ func newer(candidate, current string) bool {
 		return false
 	}
 	for i := 1; i <= 3; i++ {
-		x, _ := strconv.Atoi(a[i])
-		y, _ := strconv.Atoi(b[i])
+		x, y := a[i], b[i]
+		if len(x) != len(y) {
+			return len(x) > len(y)
+		}
 		if x != y {
 			return x > y
 		}
 	}
 	return strings.Contains(current, "-")
 }
+func (a *app) autoUpgrade() (bool, error) {
+	path := filepath.Join(a.prefs, "upgrade.json")
+	if err := noLinks(filepath.Dir(a.prefs), a.prefs, path); err != nil {
+		return false, err
+	}
+	var cfg record
+	if e := read(path, &cfg); os.IsNotExist(e) {
+		return false, nil
+	} else if e != nil {
+		return false, e
+	}
+	flag := string(cfg["auto"])
+	if len(cfg) != 2 || string(cfg["version"]) != "1" || flag != "true" && flag != "false" {
+		return false, errors.New("invalid automatic upgrade settings")
+	}
+	return flag == "true", nil
+}
 func (a *app) upgrade(args []string) error {
 	if len(args) > 0 && args[0] == "auto" {
 		path := filepath.Join(a.prefs, "upgrade.json")
-		if err := noLinks(path, a.prefs); err != nil {
-			return err
-		}
-		var policy struct {
-			Version int
-			Auto    bool
-		}
-		if err := read(path, &policy); err != nil && !os.IsNotExist(err) {
+		auto, err := a.autoUpgrade()
+		if err != nil {
 			return err
 		}
 		if len(args) > 2 {
@@ -353,12 +264,12 @@ func (a *app) upgrade(args []string) error {
 			if args[1] != "on" && args[1] != "off" {
 				return errUsage
 			}
-			policy.Auto = args[1] == "on"
-			if err := saveJSON(path, object{"version": 1, "auto": policy.Auto}); err != nil {
+			auto = args[1] == "on"
+			if err := saveJSON(path, object{"version": 1, "auto": auto}); err != nil {
 				return err
 			}
 		}
-		fmt.Println(a.tr("Automatic upgrades", "自动升级"), policy.Auto)
+		fmt.Println(a.tr("Automatic upgrades", "自动升级"), auto)
 		return nil
 	}
 	if len(args) > 1 || len(args) == 1 && args[0] != "check" {
@@ -373,10 +284,10 @@ func (a *app) checkUpgrade(install, quiet bool) error {
 	}
 	var release struct {
 		Tag        string `json:"tag_name"`
-		Prerelease bool
-		Draft      bool
+		Prerelease *bool
+		Draft      *bool
 	}
-	if json.Unmarshal(data, &release) != nil || release.Prerelease || release.Draft || !stableVersion.MatchString(release.Tag) {
+	if json.Unmarshal(data, &release) != nil || release.Prerelease == nil || release.Draft == nil || *release.Prerelease || *release.Draft || !stableVersion.MatchString(release.Tag) {
 		return errors.New("invalid stable release")
 	}
 	if !quiet || newer(release.Tag, version) {
@@ -389,18 +300,86 @@ func (a *app) checkUpgrade(install, quiet bool) error {
 	if err != nil {
 		return err
 	}
+	return a.withUpgradeLock(func() error {
+		return upgradePackage(path, release.Tag, quiet, query, func(privileged bool, program string, args ...string) error {
+			if privileged && os.Geteuid() != 0 {
+				args = append([]string{"-n", program}, args...)
+				program = "sudo"
+			}
+			if err := exec.Command(program, args...).Run(); err != nil {
+				return errors.New("package upgrade failed")
+			}
+			return nil
+		})
+	})
+}
+
+func (a *app) withUpgradeLock(run func() error) error {
+	dir := filepath.Join(a.home, ".local/state/domino")
+	path := filepath.Join(dir, "upgrade.lock")
+	if e := noLinks(filepath.Join(a.home, ".local"), filepath.Dir(dir), dir, path); e != nil {
+		return e
+	}
+	if e := os.MkdirAll(dir, 0700); e != nil {
+		return e
+	}
+	f, e := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return errors.New("another upgrade is running")
+	}
+	return run()
+}
+
+func upgradePackage(path, tag string, automatic bool, inspect func(string, ...string) (string, bool), run func(bool, string, ...string) error) error {
+	if !stableVersion.MatchString(tag) {
+		return errors.New("invalid version")
+	}
+	launcher := ""
 	switch {
-	case strings.Contains(path, "/Cellar/domino/"):
-		err = systemCommand(false, false, "brew", "upgrade", "domino")
-	case path == "/usr/bin/domino":
-		err = systemCommand(true, false, "apt-get", "install", "--only-upgrade", "domino-proxy")
+	case strings.HasPrefix(path, "/opt/homebrew/Cellar/domino/"):
+		launcher = "/opt/homebrew/bin/domino"
+	case strings.HasPrefix(path, "/usr/local/Cellar/domino/"):
+		launcher = "/usr/local/bin/domino"
+	case path == "/usr/bin/domino" || strings.HasPrefix(path, "/usr/lib/domino/cli/"):
+		owner, ok := inspect("dpkg-query", "-S", path)
+		if !ok || !strings.HasPrefix(owner, "domino-proxy: ") {
+			return errors.New("unverified package ownership")
+		}
+		launcher = "/usr/bin/domino"
 	default:
 		return errors.New("update this build from its source checkout or signed package")
 	}
-	if err != nil {
-		return err
+	installed := func() (bool, error) {
+		actual, ok := inspect(launcher, "--version")
+		actual = strings.TrimSpace(actual)
+		if !ok || !stableVersion.MatchString(actual) {
+			return false, errors.New("upgrade could not be verified")
+		}
+		return !newer(tag, actual), nil
 	}
-	if actual, ok := query("domino", "--version"); !ok || newer(release.Tag, strings.TrimSpace(actual)) {
+	if done, e := installed(); e != nil || done {
+		return e
+	}
+	if launcher == "/usr/bin/domino" {
+		if !automatic && os.Geteuid() != 0 {
+			if e := run(false, "sudo", "-v"); e != nil {
+				return e
+			}
+		}
+		if e := run(true, "apt-get", "update"); e != nil {
+			return e
+		}
+		if e := run(true, "apt-get", "install", "--yes", "--only-upgrade", "domino-proxy="+strings.TrimPrefix(tag, "v")); e != nil {
+			return e
+		}
+	} else if e := run(false, "brew", "upgrade", "KJaebye/tap/domino"); e != nil {
+		return e
+	}
+	if done, e := installed(); e != nil || !done {
 		return errors.New("upgrade could not be verified")
 	}
 	return nil
@@ -431,6 +410,20 @@ func (a *app) snapshotCurrent(name string) error {
 		item.put("id", id)
 		item.put("name", name)
 		item.put("kind", "snapshot")
+		var base []string
+		if e := read(filepath.Join(a.data, "rules-base.json"), &base); e == nil {
+			var cfg record
+			if err = json.Unmarshal(raw, &cfg); err != nil || cfg == nil {
+				return errors.New("invalid runtime configuration")
+			}
+			cfg["rules"], _ = json.Marshal(base)
+			raw, err = json.Marshal(cfg)
+			if err != nil {
+				return err
+			}
+		} else if !os.IsNotExist(e) {
+			return e
+		}
 		if err = a.prepareProfile(s, item, path, raw); err != nil {
 			return err
 		}

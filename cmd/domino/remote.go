@@ -120,6 +120,14 @@ func (a *app) remoteCommand(target string, args []string) error {
 	}
 
 	executable := `"$HOME/.local/share/domino/cli/domino"`
+	if action == "scan" {
+		dir, cleanup, e := r.stageCLI()
+		if e != nil {
+			return e
+		}
+		defer cleanup()
+		executable = quote(filepath.Join(dir, "domino"))
+	}
 	var words []string
 	interactive := term.IsTerminal(0) && term.IsTerminal(1)
 	for _, arg := range args {
@@ -142,7 +150,12 @@ func (a *app) remoteCommand(target string, args []string) error {
 		}
 		return r.ssh("exec sh -s", strings.NewReader(script+"\n"), os.Stdout, false)
 	}
-	return r.ssh(script, os.Stdin, os.Stdout, interactive)
+	e := r.ssh(script, os.Stdin, os.Stdout, interactive)
+	var exit *exec.ExitError
+	if action == "scan" && errors.As(e, &exit) && exit.ExitCode() == 3 {
+		return errScanUnchecked
+	}
+	return e
 }
 
 func (a *app) deploy(r remote, action string, args []string) error {
@@ -165,7 +178,7 @@ func (a *app) deploy(r remote, action string, args []string) error {
 	}
 	if action == "plan" {
 		if opts["source"] != "" {
-			raw, err := os.ReadFile(a.expand(opts["source"]))
+			raw, err := readProfile(a.expand(opts["source"]))
 			if err != nil {
 				return err
 			}
@@ -288,7 +301,7 @@ func (a *app) deploymentSource(batch bool) (string, error) {
 		sources = append(sources, current)
 	}
 	for _, path := range a.sources() {
-		b, e := os.ReadFile(path)
+		b, e := readProfile(path)
 		if e != nil {
 			continue
 		}
@@ -306,43 +319,58 @@ func (a *app) deploymentSource(batch bool) (string, error) {
 	return sources[0], nil
 }
 
+// A scan must also work on a fresh target and must not depend on a
+// potentially older installation. Stage a private, matching executable.
+func (r remote) stageCLI() (string, func(), error) {
+	system, arch, e := r.inspect()
+	if e != nil {
+		return "", nil, e
+	}
+	work, e := os.MkdirTemp("", "domino-remote-")
+	if e != nil {
+		return "", nil, e
+	}
+	defer os.RemoveAll(work)
+	binary := filepath.Join(work, "domino")
+	if e = cliBinary(binary, system, arch); e != nil {
+		return "", nil, e
+	}
+	f, e := os.Open(binary)
+	if e != nil {
+		return "", nil, e
+	}
+	defer f.Close()
+	id, e := token()
+	if e != nil {
+		return "", nil, e
+	}
+	stage := ".domino-apply-" + id
+	var location bytes.Buffer
+	cleanup := func() {
+		r.ssh(`cd "$HOME"/`+stage+" && rm -f domino bundle.tar.gz && rmdir ../"+stage, nil, io.Discard, false)
+	}
+	e = r.ssh(`umask 077; cd "$HOME" && mkdir `+stage+" && cd "+stage+" && pwd && cat > domino && chmod 700 domino", f, &location, false)
+	if e != nil {
+		cleanup()
+		return "", nil, e
+	}
+	dir := strings.TrimSpace(location.String())
+	if !filepath.IsAbs(dir) || filepath.Base(dir) != stage {
+		cleanup()
+		return "", nil, errUsage
+	}
+	return dir, cleanup, nil
+}
+
 func (a *app) remoteOperation(r remote, op string, flags options, params object) (object, int, error) {
 	r.flags = append(r.flags, "-o", "BatchMode=yes")
 	exe := `"$HOME/.local/share/domino/cli/domino"`
-	if op == "deployment.apply" || op == "service.install" {
-		system, arch, e := r.inspect()
+	if op == "deployment.apply" || op == "service.install" || op == "source.list" || op == "source.inspect" {
+		dir, cleanup, e := r.stageCLI()
 		if e != nil {
 			return nil, 5, e
 		}
-		work, e := os.MkdirTemp("", "domino-remote-")
-		if e != nil {
-			return nil, 5, e
-		}
-		defer os.RemoveAll(work)
-		binary := filepath.Join(work, "domino")
-		if e = cliBinary(binary, system, arch); e != nil {
-			return nil, 5, e
-		}
-		f, e := os.Open(binary)
-		if e != nil {
-			return nil, 5, e
-		}
-		defer f.Close()
-		id, e := token()
-		if e != nil {
-			return nil, 5, e
-		}
-		stage := ".domino-apply-" + id
-		var location bytes.Buffer
-		e = r.ssh(`umask 077; cd "$HOME" && mkdir `+stage+" && cd "+stage+" && pwd && cat > domino && chmod 700 domino", f, &location, false)
-		if e != nil {
-			return nil, 5, e
-		}
-		defer r.ssh(`cd "$HOME"/`+stage+" && rm -f domino bundle.tar.gz && rmdir ../"+stage, nil, io.Discard, false)
-		dir := strings.TrimSpace(location.String())
-		if !filepath.IsAbs(dir) || filepath.Base(dir) != stage {
-			return nil, 5, errUsage
-		}
+		defer cleanup()
 		exe = quote(filepath.Join(dir, "domino"))
 		if op == "deployment.apply" {
 			local := a.expand(str(params["bundle"]))

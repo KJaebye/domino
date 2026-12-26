@@ -110,7 +110,10 @@ func (files changes) write() error {
 	return nil
 }
 func (a *app) validate(data []byte) error {
-	f, err := os.CreateTemp(a.data, ".candidate-*.json")
+	return validateWithCore(filepath.Join(filepath.Dir(a.data), "mihomo"), a.data, data)
+}
+func validateWithCore(core, dir string, data []byte) error {
+	f, err := os.CreateTemp(dir, ".candidate-*.json")
 	if err != nil {
 		return err
 	}
@@ -125,8 +128,7 @@ func (a *app) validate(data []byte) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	core := filepath.Join(filepath.Dir(a.data), "mihomo")
-	if err = exec.CommandContext(ctx, core, "-t", "-d", a.data, "-f", f.Name()).Run(); err != nil {
+	if err = exec.CommandContext(ctx, core, "-t", "-d", dir, "-f", f.Name()).Run(); err != nil {
 		return fmt.Errorf("Mihomo configuration validation failed: %w", err)
 	}
 	return nil

@@ -60,28 +60,15 @@ func mapping(v any) map[string]any { m, _ := v.(map[string]any); return m }
 func sequence(v any) []any         { items, _ := v.([]any); return items }
 func str(v any) string             { s, _ := v.(string); return s }
 func localFile(root, name string) (string, error) {
-	path := name
-	if !filepath.IsAbs(name) {
-		path = filepath.Join(root, name)
-	}
-	path, err := filepath.Abs(path)
+	path, err := containedPath(root, name)
 	if err != nil {
 		return "", err
-	}
-	root, err = filepath.Abs(root)
-	if err != nil {
-		return "", err
-	}
-	path, err = filepath.EvalSymlinks(path)
-	if err != nil {
-		return "", err
-	}
-	base, err := filepath.EvalSymlinks(root)
-	if err != nil || !strings.HasPrefix(path, base+string(os.PathSeparator)) {
-		return "", errors.New("resource outside profile directory")
 	}
 	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 256<<20 {
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 256<<20 {
 		return "", errors.New("invalid profile resource")
 	}
 	return path, nil
@@ -90,6 +77,9 @@ func download(raw string) ([]byte, http.Header, error) {
 	return downloadVia(raw, "", 45*time.Second)
 }
 func downloadVia(raw, proxy string, timeout time.Duration) ([]byte, http.Header, error) {
+	return downloadLimited(raw, proxy, timeout, 32<<20)
+}
+func downloadLimited(raw, proxy string, timeout time.Duration, limit int64) ([]byte, http.Header, error) {
 	if !validURL(raw) {
 		return nil, nil, errors.New("unexpected subscription URL")
 	}
@@ -121,15 +111,15 @@ func downloadVia(raw, proxy string, timeout time.Duration) ([]byte, http.Header,
 	if response.StatusCode/100 != 2 {
 		return nil, nil, fmt.Errorf("subscription HTTP %d", response.StatusCode)
 	}
-	b, err := io.ReadAll(io.LimitReader(response.Body, (32<<20)+1))
-	if err != nil || len(b) > 32<<20 {
+	b, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err != nil || int64(len(b)) > limit {
 		return nil, nil, errors.New("subscription download failed or too large")
 	}
 	return b, response.Header, nil
 }
 func independent(profile object, port int, address, secret string) (object, error) {
 	mode := strings.ToLower(str(profile["mode"]))
-	if mode == "" || mode == "direct" {
+	if mode == "" {
 		mode = "rule"
 	}
 	if mode != "rule" && mode != "global" {
@@ -173,14 +163,9 @@ func validateNodes(nodes []any) error {
 
 func materialize(profile object, dir, root string, online bool, settings ...options) (int, error) {
 	proxy := ""
-	roots := []string{dir}
+	roots := resourceRoots(dir, online, settings...)
 	if len(settings) > 0 {
 		proxy = settings[0]["local-proxy"]
-		for _, extra := range strings.Split(settings[0]["resource-dir"], "\n") {
-			if extra != "" {
-				roots = append(roots, extra)
-			}
-		}
 	}
 	if err := packageCerts(map[string]any(profile), roots, root, online); err != nil {
 		return 0, err
@@ -207,6 +192,9 @@ func materialize(profile object, dir, root string, online bool, settings ...opti
 			var err error
 			if !online && str(provider["path"]) != "" {
 				path, e := resourcePath(roots, str(provider["path"]))
+				if e != nil && !os.IsNotExist(e) {
+					return 0, e
+				}
 				if e == nil {
 					certRoots = append([]string{filepath.Dir(path)}, roots...)
 					data, err = os.ReadFile(path)
@@ -275,6 +263,23 @@ func writeSource(root string, profile object, raw []byte, origin, kind string) e
 			files[rel] = digest(data)
 		}
 	}
+	for _, name := range geoNames {
+		path, e := localFile(root, name)
+		if os.IsNotExist(e) {
+			continue
+		}
+		if e != nil {
+			return e
+		}
+		if e = copyFile(path, filepath.Join(dest, name), 0600); e != nil {
+			return e
+		}
+		hash, e := fileHash(path)
+		if e != nil {
+			return e
+		}
+		files[name] = hash
+	}
 	certs, _ := os.ReadDir(filepath.Join(root, "certs"))
 	for _, cert := range certs {
 		rel := filepath.Join("certs", cert.Name())
@@ -304,16 +309,69 @@ func writeSource(root string, profile object, raw []byte, origin, kind string) e
 	if u, e := url.Parse(origin); e == nil && u.Hostname() != "" {
 		label = u.Hostname()
 	}
-	return saveJSON(filepath.Join(dest, "metadata.json"), object{"version": 1, "capture_kind": kind, "origin_label": label, "captured_at": time.Now().UTC().Format(time.RFC3339), "parsed_digest": digest(raw), "snapshot_digest": digest(manifest), "identity": digest([]byte(origin)), "files": files})
+	parsed, e := document(raw)
+	if e != nil {
+		return e
+	}
+	canonicalRaw, e := canonical(parsed)
+	if e != nil {
+		return e
+	}
+	if !validName(label) || strings.Contains(label, "://") {
+		label = "Profile"
+	}
+	meta := object{"version": 1, "capture_kind": kind, "origin_label": label, "captured_at": time.Now().UTC().Format(time.RFC3339), "parsed_digest": digest(canonicalRaw), "snapshot_digest": digest(manifest), "files": files}
+	identity := object{"kind": kind, "digest": meta["parsed_digest"]}
+	if kind == "file" {
+		abs, e := filepath.Abs(origin)
+		if e != nil {
+			return e
+		}
+		meta["original_path"] = abs
+		identity = object{"kind": kind, "path": abs}
+		if v2rayFile(abs) {
+			meta["origin_label"] = "v2rayN"
+			meta["profile_name"] = "v2rayN"
+		} else if info, e := vergeProfile(abs); e == nil {
+			meta["profile_name"] = info.name
+			meta["profile_id"] = info.id
+			meta["association"] = "index"
+			meta["capture_kind"] = info.kind
+			if info.kind == "verge-profile" {
+				meta["association"] = "selected-profile"
+			}
+			identity = object{"kind": info.kind, "profile_id": info.id, "client_root": info.root}
+		}
+	}
+	id, e := canonical(identity)
+	if e != nil {
+		return e
+	}
+	meta["identity"] = digest(id)
+	if e = saveJSON(filepath.Join(dest, "metadata.json"), meta); e != nil {
+		return e
+	}
+	_, e = verifySource(dest)
+	return e
 }
 
 func resourcePath(roots []string, name string) (string, error) {
 	for _, root := range roots {
-		if p, e := localFile(root, name); e == nil {
+		if filepath.IsAbs(name) {
+			base, _ := filepath.Abs(root)
+			if !strings.HasPrefix(filepath.Clean(name), base+"/") {
+				continue
+			}
+		}
+		p, e := localFile(root, name)
+		if e == nil {
 			return p, nil
 		}
+		if !os.IsNotExist(e) {
+			return "", e
+		}
 	}
-	return "", errors.New("missing local profile resource")
+	return "", os.ErrNotExist
 }
 func packageCerts(value any, roots []string, dest string, online bool) error {
 	switch v := value.(type) {

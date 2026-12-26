@@ -179,9 +179,11 @@ func (a *app) run(args []string) error {
 			return err
 		}
 		if os.Getenv("DOMINO_NO_UPDATE_CHECK") != "1" {
-			var policy struct{ Auto bool }
-			read(filepath.Join(a.prefs, "upgrade.json"), &policy)
-			if err := a.checkUpgrade(policy.Auto, true); err != nil && policy.Auto {
+			auto, e := a.autoUpgrade()
+			if e != nil {
+				fmt.Fprintln(os.Stderr, e)
+			}
+			if err := a.checkUpgrade(auto, true); err != nil && auto {
 				fmt.Fprintln(os.Stderr, err)
 			}
 		}
@@ -267,6 +269,9 @@ func (a *app) run(args []string) error {
 			return a.ui("")
 		}
 	case "configs":
+		if len(rest) > 0 && strings.HasPrefix(rest[0], "--") {
+			return a.configFlags(rest)
+		}
 		if len(rest) == 0 {
 			return a.list(false)
 		}
@@ -330,15 +335,10 @@ func (a *app) run(args []string) error {
 	case "switch", "update":
 		return a.subscriptionCommand(command, rest)
 	case "list":
-		if len(rest) == 2 && rest[0] == "--import-current" {
-			return a.snapshotCurrent(rest[1])
+		if len(rest) > 0 {
+			return a.configFlags(rest)
 		}
-		if len(rest) > 0 && rest[0] == "--refresh-usage" {
-			return a.subscriptionCommand("refresh", append([]string{"all"}, rest[1:]...))
-		}
-		if len(rest) == 0 || len(rest) == 1 && rest[0] == "--json" {
-			return a.list(len(rest) > 0)
-		}
+		return a.list(false)
 	case "mode", "log", "log-level", "nodes", "connections", "providers":
 		return a.manage(command, rest)
 	}
@@ -366,6 +366,9 @@ func main() {
 	}
 
 	if err != nil {
+		if errors.Is(err, errScanUnchecked) {
+			os.Exit(3)
+		}
 		fmt.Fprintln(os.Stderr, "Domino:", err)
 		os.Exit(1)
 	}

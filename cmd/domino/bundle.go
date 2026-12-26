@@ -12,7 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
+
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -222,7 +222,17 @@ func (a *app) obtainCore(opts options, dst, system, arch string) error {
 	} else {
 		return errors.New("invalid core version")
 	}
-	body, _, err := download(api)
+	base, err := a.resourceBase()
+	if err != nil {
+		return err
+	}
+	if base != "" {
+		if tag == "" {
+			tag = "latest"
+		}
+		api = base + "mihomo/" + tag + ".json"
+	}
+	body, _, err := downloadVia(api, opts["local-proxy"], 45*time.Second)
 	if err != nil {
 		return err
 	}
@@ -234,7 +244,7 @@ func (a *app) obtainCore(opts options, dst, system, arch string) error {
 			URL          string `json:"browser_download_url"`
 		}
 	}
-	if json.Unmarshal(body, &release) != nil || release.Prerelease || !stable.MatchString(release.Tag) {
+	if json.Unmarshal(body, &release) != nil || release.Prerelease || !stable.MatchString(release.Tag) || stable.MatchString(tag) && tag != release.Tag {
 		return errors.New("invalid Mihomo release")
 	}
 	suffix := arch
@@ -243,17 +253,14 @@ func (a *app) obtainCore(opts options, dst, system, arch string) error {
 	}
 	name := "mihomo-" + system + "-" + suffix + "-" + release.Tag + ".gz"
 	for _, asset := range release.Assets {
-		if asset.Name != name || asset.URL != "https://github.com/MetaCubeX/mihomo/releases/download/"+release.Tag+"/"+name {
+		if asset.Name != name || !allowedCoreURL(asset.URL, base, release.Tag, name) {
 			continue
 		}
-		client := http.Client{Timeout: 3 * time.Minute}
-		resp, err := client.Get(asset.URL)
+		compressed, _, err := downloadLimited(asset.URL, opts["local-proxy"], 3*time.Minute, 128<<20)
 		if err != nil {
-			return errors.New("core download failed")
+			return err
 		}
-		defer resp.Body.Close()
-		compressed, err := io.ReadAll(io.LimitReader(resp.Body, 128<<20))
-		if err != nil || resp.StatusCode != 200 || "sha256:"+digest(compressed) != asset.Digest {
+		if "sha256:"+digest(compressed) != asset.Digest {
 			return errors.New("core digest mismatch")
 		}
 		gz, err := gzip.NewReader(bytes.NewReader(compressed))
@@ -280,6 +287,9 @@ const sourceFlags = "no-shell-env batch yes verbose vscode restart-vscode"
 const sourceValues = "source subscription name core proxy-port api-port test-url local-proxy controller controller-socket resource-dir mihomo-version vscode-settings"
 
 func (a *app) prepareBundle(root, system, arch string, opts options) error {
+	return a.prepareFrozenBundle(root, system, arch, opts, nil)
+}
+func (a *app) prepareFrozenBundle(root, system, arch string, opts options, frozen *capturedSource) error {
 	if system != "darwin" && system != "linux" || arch != "arm64" && arch != "amd64" {
 		return errUsage
 	}
@@ -311,8 +321,10 @@ func (a *app) prepareBundle(root, system, arch string, opts options) error {
 			return errUsage
 		}
 		raw, _, err = downloadVia(origin, opts["local-proxy"], 45*time.Second)
+	} else if frozen != nil {
+		origin, raw = frozen.path, frozen.raw
 	} else if origin != "" {
-		raw, err = os.ReadFile(origin)
+		raw, err = readProfile(origin)
 	}
 	if err != nil {
 		return err
@@ -322,14 +334,24 @@ func (a *app) prepareBundle(root, system, arch string, opts options) error {
 		if err != nil {
 			return err
 		}
-		picks, e := sourceSelections(profile, origin, opts)
-		if e != nil {
-			return e
+		var picks map[string]string
+		if frozen != nil {
+			profile, picks = frozen.profile, frozen.picks
+		} else if a.savedClient(origin) && opts["controller"] == "" && opts["controller-socket"] == "" {
+			picks = map[string]string{}
+		} else {
+			picks, err = sourceSelections(profile, origin, opts)
+			if err != nil {
+				return err
+			}
 		}
 		if err = saveJSON(filepath.Join(root, "selections.json"), picks); err != nil {
 			return err
 		}
 		if _, err = materialize(profile, filepath.Dir(origin), data, kind == "subscription", opts); err != nil {
+			return err
+		}
+		if err = a.copyGeo(profile, data, filepath.Dir(origin), kind == "subscription", opts); err != nil {
 			return err
 		}
 		if err = writeSource(data, profile, raw, origin, kind); err != nil {
@@ -339,24 +361,7 @@ func (a *app) prepareBundle(root, system, arch string, opts options) error {
 		if err != nil {
 			return err
 		}
-		for _, name := range []string{"Country.mmdb", "geoip.dat", "geosite.dat", "geoip.metadb", "ASN.mmdb"} {
-			dirs := strings.Split(opts["resource-dir"], "\n")
-			if kind == "file" {
-				dirs = append(dirs, filepath.Dir(origin))
-			}
-			for _, dir := range append(dirs, a.data) {
-				if dir == "" {
-					continue
-				}
-				path, e := localFile(dir, name)
-				if e == nil {
-					if err = copyFile(path, filepath.Join(data, name), 0600); err != nil {
-						return err
-					}
-					break
-				}
-			}
-		}
+
 	}
 	if err = saveJSON(filepath.Join(data, "config.json"), cfg); err != nil {
 		return err
