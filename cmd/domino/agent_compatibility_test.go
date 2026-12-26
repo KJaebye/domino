@@ -170,6 +170,7 @@ func TestRemoteWithoutInstallation(t *testing.T) {
 		return result
 	}
 	invoke("", "demo@fixture", "list")
+	invoke("", "list", "demo@fixture")
 	payload := "{\"name\":\"fixture\",\"url\":\"https://example.invalid/PRIVATE\"}"
 	args := []string{"--input", "-", "--request-id", "add-A", "demo@fixture", "call", "configs.add"}
 	first := invoke(payload, args...)

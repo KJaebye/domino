@@ -211,8 +211,10 @@ func (a *app) run(args []string) error {
 		return a.remoteCommand(args[0], append([]string{"deploy"}, args[1:]...))
 	}
 	if len(args) > 1 && !strings.HasPrefix(args[0], "-") && isCommand(args[1]) && !isCommand(args[0]) {
-		switch strings.ToLower(strings.TrimRight(args[0], ".")) {
-		case "localhost", "127.0.0.1", "::1", "[::1]":
+		if duplicate, _ := trailingTarget(args[1:]); duplicate != "" {
+			return errUsage
+		}
+		if localTarget(args[0]) {
 			return a.run(args[1:])
 		}
 		if args[len(args)-1] == "--help" || args[len(args)-1] == "-h" {
@@ -227,6 +229,12 @@ func (a *app) run(args []string) error {
 	}
 	if len(args) > 1 && (args[len(args)-1] == "--help" || args[len(args)-1] == "-h") {
 		return a.help(args[:len(args)-1])
+	}
+	if host, normalized := trailingTarget(args); host != "" {
+		if !localTarget(host) {
+			return a.remoteCommand(host, normalized)
+		}
+		args = normalized
 	}
 	command, rest := args[0], args[1:]
 	if command == "log-level" && !a.machine {

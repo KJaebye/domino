@@ -635,15 +635,17 @@ func (a *app) agent(args []string) int {
 		return fail("INVALID_ARGUMENT", 2)
 	}
 	target := ""
-	if len(rest) == 3 && rest[0] == "call" {
-		target = rest[2]
-		rest = rest[:2]
-	} else if len(rest) > 1 && !isCommand(rest[0]) && !strings.HasPrefix(rest[0], "-") {
+	if len(rest) > 1 && !isCommand(rest[0]) && !strings.HasPrefix(rest[0], "-") {
 		target = rest[0]
 		rest = rest[1:]
+		if duplicate, _ := trailingTarget(rest); duplicate != "" {
+			return fail("INVALID_ARGUMENT", 2)
+		}
+	} else {
+		target, rest = trailingTarget(rest)
 	}
 	var remoteHost remote
-	if target != "" && target != "localhost" && target != "127.0.0.1" && target != "::1" {
+	if !localTarget(target) {
 		remoteHost, rest, err = remoteArgs(target, rest)
 		if err != nil || len(rest) == 0 {
 			return fail("INVALID_ARGUMENT", 2)
