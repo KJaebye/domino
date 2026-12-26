@@ -8,7 +8,6 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
-import sys
 
 try:
     from scripts import build_distribution, release_channels, verify_artifacts
@@ -178,7 +177,6 @@ def preflight():
 def doctor(directory):
     """Inspect credential-file metadata and public keys without reading secrets."""
     directory = directory.expanduser().resolve()
-    config = directory / 'state.json'
     home = directory / 'gnupg'
     state = {}
     try:

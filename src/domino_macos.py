@@ -7,12 +7,9 @@ from domino_i18n import tr as _t
 import copy
 import json
 import os
-from pathlib import Path
-import platform
 import plistlib
 import re
 import shutil
-import socket
 import subprocess
 import time
 import uuid

@@ -417,15 +417,6 @@ WantedBy=multi-user.target
 '''
 
 
-def configure_cli_path(home):
-    names = ['.bashrc'] if sys.platform == 'linux' else ['.zshrc']
-    for name in names:
-        path = home / name
-        old = path.read_text() if path.exists() else ''
-        mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
-        write_private(path, managed_block(old, 'export PATH="$HOME/.local/bin:$PATH"'), mode)
-
-
 def prepare_shell_policy(app, home, *, system, shell_env=True, pending=False):
     """Read migration state before replacing APP; never execute the old env file."""
     import domino_shell
