@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+func TestWorkspaceCommands(t *testing.T) {
+	for line, want := range map[string][]string{
+		"/test --node \"US A\"": {"test", "--node", "US A"}, "/delay": {"test"}, "mode rule": {"mode", "--set", "rule"}, "/log debug": {"log", "--set", "debug"}, "/q": {"exit"}, "exit": {"exit"},
+		"/scan --source '配置 A.yaml'": {"scan", "--source", "配置 A.yaml"}, "/scan --all": {"scan"}, "/nodes 主 策略组": {"nodes", "--group", "主 策略组"},
+		"/configs rename 'a b' c": {"rename", "a b", "c"}, "/providers rule": {"providers", "--kind", "rule"}, "/rules --list": {"rules", "--limit", "20"}, "/rules Git Lab": {"rules", "--limit", "20", "--match", "Git Lab"},
+		"/doctor https://example.invalid/": {"doctor", "--url", "https://example.invalid/"}, "/connections --list": {"connections"}, "/logs": {"logs", "--lines", "30"},
+		"/traffic --inline": {"traffic", "--inline"}, "/refresh": {"refresh"}, "/shell status": {"shell", "status"},
+	} {
+		got, e := workspaceArgs(line)
+		if e != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s => %q, %v", line, got, e)
+		}
+	}
+	for _, line := range []string{"/log-level info", "/subs", "/shell rm -rf anything", "/unknown status", "/mode foo", "/status alias", "/log info extra", "/user@machine", "/select 'missing", "/uninstall --yes", "/configs deploy alias"} {
+		if _, e := workspaceArgs(line); e == nil {
+			t.Errorf("accepted %q", line)
+		}
+	}
+	if trafficRate(0.05) != "<0.1 B/s" || trafficRate(1024) != "1.0 KiB/s" {
+		t.Fatal("small rate lost")
+	}
+}
+
+func TestWorkspaceTerminal(t *testing.T) {
+	cli := isolatedCLI(t)
+	a := newApp(cli.home)
+	var requests atomic.Int64
+	var direct atomic.Bool
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer fixture" {
+			w.WriteHeader(403)
+			return
+		}
+		switch r.URL.Path {
+		case "/configs":
+			if r.Method == "PATCH" {
+				var update object
+				if json.NewDecoder(r.Body).Decode(&update) != nil || update["mode"] != "direct" {
+					w.WriteHeader(400)
+					return
+				}
+				direct.Store(true)
+				w.WriteHeader(204)
+				return
+			}
+			mode := "rule"
+			if direct.Load() {
+				mode = "direct"
+			}
+			fmt.Fprintf(w, "{\"mode\":%q}", mode)
+		case "/connections":
+			fmt.Fprintf(w, "{\"downloadTotal\":%d,\"uploadTotal\":1,\"connections\":[]}", requests.Add(1)*1024)
+		case "/proxies":
+			fmt.Fprint(w, "{\"proxies\":{\"Group\":{\"type\":\"Selector\",\"all\":[\"First\",\"US A\"],\"now\":\"First\"}}}")
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer endpoint.Close()
+	if e := saveJSON(filepath.Join(a.data, "config.json"), object{"secret": "fixture", "external-controller": strings.TrimPrefix(endpoint.URL, "http://"), "mode": "rule"}); e != nil {
+		t.Fatal(e)
+	}
+	master, e := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer master.Close()
+	slave, e := os.OpenFile(testTerminalName(t, master), os.O_RDWR|unix.O_NOCTTY, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer slave.Close()
+	if e = unix.IoctlSetWinsize(int(slave.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: 30, Col: 100}); e != nil {
+		t.Fatal(e)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, cli.path, "--lang", "en", "ui")
+	cmd.Dir = cli.home
+	cmd.Env = []string{"HOME=" + cli.home, "TERM=xterm", "PATH=/nonexistent", "DOMINO_NO_UPDATE_CHECK=1"}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
+	if e = cmd.Start(); e != nil {
+		t.Fatal(e)
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			cmd.Process.Kill()
+			cmd.Wait()
+		}
+	}()
+	pending := ""
+	expect := func(pattern string) {
+		t.Helper()
+		deadline := time.Now().Add(6 * time.Second)
+		for !strings.Contains(pending, pattern) {
+			fds := []unix.PollFd{{Fd: int32(master.Fd()), Events: unix.POLLIN}}
+			n, err := unix.Poll(fds, 100)
+			if err == unix.EINTR {
+				continue
+			}
+			if err != nil || time.Now().After(deadline) {
+				t.Fatalf("expected %q, %v, got %.420q", pattern, err, pending)
+			}
+			if n == 0 {
+				continue
+			}
+			var block [4096]byte
+			n, err = master.Read(block[:])
+			if err != nil {
+				t.Fatal(err)
+			}
+			pending += string(block[:n])
+		}
+		pending = pending[strings.Index(pending, pattern)+len(pattern):]
+	}
+	send := func(input string) {
+		t.Helper()
+		if _, err := master.WriteString(input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect(workspacePrompt)
+	send("/mode direct\r")
+	expect("\r\nmode direct")
+	expect(workspacePrompt)
+	if !direct.Load() {
+		t.Fatal("local mode change not applied")
+	}
+	send("/nodes\r")
+	expect("Group")
+	send("\r")
+	expect("US A")
+	send("\x1b")
+	expect(workspacePrompt)
+	send("/test\r")
+	expect("All profiles")
+	send("\x1b")
+	expect(workspacePrompt)
+	send("/rules\r")
+	expect("Runtime rules")
+	send("\x1b")
+	expect(workspacePrompt)
+	send("/uninstall\r")
+	expect("Preview changes")
+	send("\x1b")
+	expect(workspacePrompt)
+	send("/traffic --inline\r")
+	expect("Sampling")
+	send("/hel")
+	expect("KiB/s")
+	send("p\r")
+	expect("Workspace commands")
+	expect(workspacePrompt)
+	expect("[Esc]")
+	send("\x1b")
+	expect("\033[3A\033[J")
+	expect(workspacePrompt)
+	send("/nodes\r")
+	expect("Group")
+	send("\r")
+	expect("US A")
+	send("US")
+	send("\x04")
+	if e = cmd.Wait(); e != nil {
+		t.Fatal(e)
+	}
+	if requests.Load() < 2 {
+		t.Fatal("traffic not refreshed")
+	}
+}
+
+func TestWorkspaceCompletion(t *testing.T) {
+	base := t.TempDir()
+	home := filepath.Join(t.TempDir(), "home")
+	if e := os.Symlink(base, home); e != nil {
+		t.Fatal(e)
+	}
+	a := newApp(home)
+	node := "[HY2]美国 BGP002 O'Reilly $(touch SHOULD_NOT_EXIST)"
+	check := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	check(saveJSON(filepath.Join(a.prefs, "subscriptions/index.json"), object{"items": []object{{"name": "xlink"}, {"name": "机场 配置"}, {"name": "evil\nname"}}}))
+	check(save(filepath.Join(a.data, "cache.yaml"), []byte("proxies: [{name: cached-node}]\n")))
+	check(save(filepath.Join(base, "escape.yaml"), []byte("proxies: [{name: cached-escape}]\n")))
+	check(os.Symlink(filepath.Join(base, "escape.yaml"), filepath.Join(a.data, "link.yaml")))
+	check(saveJSON(filepath.Join(a.data, "config.json"), object{"proxies": []object{{"name": node}}, "proxy-groups": []object{{"name": "节点选择"}}, "proxy-providers": object{"a": object{"path": "cache.yaml", "url": "https://example.invalid/never-fetch"}, "b": object{"path": "link.yaml"}}}))
+	for _, tc := range []struct {
+		args     string
+		expected string
+	}{
+		{"switch|", "xlink|机场 配置"}, {"select|cached", "cached-node"}, {"select|--group|", "节点选择"}, {"host|select|", ""}, {"select|[", node}, {"shell|", "off|on|status"}, {"completion|", "bash|zsh"}, {"catch|a", "all"}, {"mode|--set|g", "global"},
+	} {
+		mode, items := a.complete(strings.Split(tc.args, "|"))
+		if mode != "values" || strings.Join(items, "|") != tc.expected {
+			t.Errorf("%q -> %q, %q", tc.args, mode, items)
+		}
+	}
+	for input, want := range map[string][]string{
+		"/select [":              {"select", node},
+		"/switch \"机场 ":          {"switch", "机场 配置"},
+		"/select --group '节":     {"select", "--group", "节点选择"},
+		"/mode di":               {"mode", "--set", "direct"},
+		"/traf":                  {"traffic"},
+		"/test --timeout 1000 机": {"test", "--timeout", "1000", "机场 配置"},
+	} {
+		line, pos, ok := a.completeWorkspace(input, len(input), '\t')
+		got, e := workspaceArgs(line)
+		if !ok || e != nil || pos != len(line) || !reflect.DeepEqual(got, want) {
+			t.Errorf("%q => %q => %q, %v", input, line, got, e)
+		}
+	}
+	for _, name := range []string{"HK|01", "Tokyo(2)", "节点&新", "O'Reilly", "a\\b", "\"一\"", "a;b", "$HOME", "配置 $(example)"} {
+		line := "/select '" + strings.ReplaceAll(name, "'", "'\\''") + "'"
+		if words, e := workspaceArgs(line); e != nil || len(words) != 2 || words[1] != name {
+			t.Errorf("%s => %q", line, words)
+		}
+	}
+	if words, e := workspaceArgs("/add example --url https://example.invalid/x?a=1&b=2"); e != nil || len(words) != 4 || words[3] != "https://example.invalid/x?a=1&b=2" {
+		t.Fatal("truncated query")
+	}
+}
+
+func TestWorkspaceFrame(t *testing.T) {
+	mem := uint64(5 << 20)
+	sample := counters{Memory: &mem, UploadTotal: 20, DownloadTotal: 99}
+	history := [][2]float64{{0, 0}, {1, 2}, {10, 1024}}
+	frame := string(trafficFrame(sample, history, 100, true))
+	for _, v := range []string{"5.0 MiB", "1.0 KiB/s", "10.0 B/s", "99 B", "▁█"} {
+		if !strings.Contains(frame, v) {
+			t.Errorf("missing %q", v)
+		}
+	}
+	if strings.Count(frame, "\033[1E") != 3 || strings.Contains(string(trafficFrame(sample, nil, 100, false)), "0 B") {
+		t.Fatal("unexpected graph layout or fake traffic")
+	}
+	for i := 0; i < 40; i++ {
+		trafficFrame(sample, history, i, true)
+	}
+}
+
+func TestWorkspaceLayout(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	a := newApp(t.TempDir())
+	info := workspaceInfo{location: "localhost", mode: "rule", name: strings.Repeat("配置A", 100), state: "Online", port: 17897, online: true, groups: 3, nodes: 7}
+	for _, size := range [][2]int{{100, 30}, {80, 10}, {40, 36}, {21, 9}} {
+		lines := a.workspaceHeader(info, size[0], size[1])
+		if len(lines) != 2 && len(lines) != 3 || !strings.Contains(lines[len(lines)-1], "Online") {
+			t.Fatal(lines)
+		}
+		for _, line := range lines {
+			if textWidth(line) >= size[0] {
+				t.Fatalf("line wrapped: %q", line)
+			}
+		}
+	}
+	if textWidth("你a好") != 5 || fitText("配置A", 4) != "配…" {
+		t.Fatal("wide characters")
+	}
+}

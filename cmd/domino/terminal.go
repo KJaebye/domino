@@ -2,17 +2,17 @@
 package main
 
 import (
-	"bufio"
+	"context"
 
 	"errors"
 	"fmt"
-	"github.com/mattn/go-shellwords"
 	"golang.org/x/term"
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
+
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -122,37 +122,49 @@ func (a *app) ui(target string) error {
 	if !term.IsTerminal(0) || !term.IsTerminal(1) {
 		return a.help(nil)
 	}
-	a.banner(target)
+	notice := a.workspaceBanner(target)
 	fmt.Println(a.tr("Enter /help for commands, /exit to leave.", "输入 /help 查看命令，/exit 退出。"))
-	editor := term.NewTerminal(struct {
-		io.Reader
-		io.Writer
-	}{os.Stdin, os.Stdout}, "domino › ")
-	editor.AutoCompleteCallback = func(line string, pos int, key rune) (string, int, bool) {
-		if key != '\t' {
-			return line, pos, false
-		}
-		part := strings.TrimPrefix(line[:pos], "/")
-		words := strings.Split(part, " ")
-		_, matches := a.complete(words)
-		if len(matches) != 1 {
-			return line, pos, false
-		}
-		value := matches[0]
-		if strings.ContainsAny(value, " \t") {
-			value = strconv.Quote(value)
-		}
-		start := pos - len(words[len(words)-1])
-		return line[:start] + value + " " + line[pos:], start + len(value) + 1, true
-	}
+	reader := &workspaceReader{}
+	editor := a.workspaceEditor(reader)
+	inline := false
 	for {
 		old, err := term.MakeRaw(0)
 		if err != nil {
 			return err
 		}
+		if width, height, e := term.GetSize(1); e == nil && width > 0 && height > 0 {
+			editor.SetSize(width, height)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		var wg sync.WaitGroup
+		show := inline
+		if show {
+			fmt.Print("\r\n\r\n\r\n")
+		}
+		wg.Add(1)
+		go func() { defer wg.Done(); a.workspaceTraffic(ctx, editor, show, notice) }()
+		reader.escape = func() {
+			if !inline {
+				return
+			}
+			cancel()
+			wg.Wait()
+			inline = false
+			editor.SetPrompt(workspacePrompt)
+			editor.Write([]byte("\033[3A\033[J"))
+		}
+		reader.clear = func() {
+			cancel()
+			wg.Wait()
+			editor.SetPrompt(workspacePrompt)
+			editor.Write([]byte("\033[2J\033[H"))
+		}
 		line, err := editor.ReadLine()
-		if restoreErr := term.Restore(0, old); restoreErr != nil {
-			return restoreErr
+		cancel()
+		wg.Wait()
+		editor.SetPrompt(workspacePrompt)
+		if e := term.Restore(0, old); e != nil {
+			return e
 		}
 		if err == io.EOF {
 			return nil
@@ -160,92 +172,68 @@ func (a *app) ui(target string) error {
 		if err != nil {
 			return err
 		}
-		words, err := shellwords.Parse(strings.TrimSpace(line))
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
+		// Do not retain subscription or controller credentials in editor history.
+		if strings.Contains(line, "://") || strings.Contains(line, "--url") || strings.Contains(line, "--controller") {
+			editor = a.workspaceEditor(reader)
+		}
+		words, e := workspaceArgs(line)
+		if e != nil {
+			fmt.Fprintln(os.Stderr, a.tr("Unknown command or invalid arguments. Enter /help.", "未知命令或参数有误，输入 /help 查看可用操作。"))
 			continue
 		}
 		if len(words) == 0 {
 			continue
 		}
-		words[0] = strings.TrimPrefix(words[0], "/")
 		switch words[0] {
-		case "exit", "quit", "q":
+		case "exit":
 			return nil
 		case "clear":
 			fmt.Print("\033[2J\033[H")
 			continue
-		case "", "help":
-			words = append(words[1:], "--help")
-		case "ui":
+		case "refresh":
+			notice = a.workspaceBanner(target)
 			continue
-		case "configs":
-			words = words[1:]
-			if len(words) == 0 {
-				words = []string{"list"}
-			}
+		case "help":
+			fmt.Println(a.tr("Workspace commands", "控制台命令"))
+			fmt.Println("/" + strings.ReplaceAll(workspaceCommands, " ", "  /"))
+			fmt.Println(a.tr("Tab completes · ↑ ↓ select · Enter accepts · Esc cancels", "Tab 补全 · ↑ ↓ 选择 · 回车确认 · Esc 取消"))
+			continue
 		}
-		if len(words) == 1 && target == "" {
-			var choices []string
-			switch words[0] {
-			case "list":
-				if e := a.configPanel(); e != nil {
-					fmt.Fprintln(os.Stderr, e)
-				}
+		words, e = a.workspaceActions(words)
+		if e == nil && len(words) > 0 {
+			if len(words) == 2 && words[0] == "traffic" && words[1] == "--inline" {
+				inline = !inline
 				continue
-			case "mode":
-				choices = []string{"rule", "global", "direct"}
-			case "shell", "tun", "proxy":
-				choices = []string{"status", "on", "off"}
-			case "language", "lang":
-				choices = []string{"zh", "en"}
-			case "log":
-				choices = []string{"debug", "info", "warning", "error", "silent"}
-			case "switch", "rename", "remove", "update", "set-url":
-				s, e := a.subscriptions()
-				if e != nil {
-					fmt.Fprintln(os.Stderr, e)
-					continue
-				}
-				for _, item := range s.items {
-					choices = append(choices, item.text("name"))
-				}
-				if words[0] == "update" {
-					choices = append(choices, "all")
-				}
 			}
-			if len(choices) > 0 {
-				choice, e := a.pick(words[0], choices)
-				if e != nil {
-					return e
-				}
-				if choice == "" {
-					continue
-				}
-				if words[0] == "mode" {
-					words = append(words, "--set")
-				}
-				if words[0] == "remove" && confirm(a.tr("Remove ", "删除 ")+clean(choice)+"?", options{}) != nil {
-					continue
-				}
-				words = append(words, choice)
-				if words[0] == "rename" {
-					fmt.Print(a.tr("New name › ", "新名称 › "))
-					name, e := bufio.NewReader(os.Stdin).ReadString('\n')
-					if e != nil {
-						return e
-					}
-					words = append(words, strings.TrimSpace(name))
+			if words[0] == "traffic" {
+				inline = false
+			}
+			e = a.runLocal(words)
+			if e == nil {
+				switch words[0] {
+				case "start", "restart", "stop", "proxy", "language", "switch", "uninstall":
+					notice = a.workspaceBanner(target)
 				}
 			}
 		}
-		if target != "" {
-			words = append([]string{target}, words...)
+		if errors.Is(e, errWorkspaceExit) {
+			return nil
 		}
-		if err = a.run(words); err != nil {
-			fmt.Fprintln(os.Stderr, err)
+		if e != nil {
+			fmt.Fprintln(os.Stderr, e)
 		}
 	}
+}
+
+const workspacePrompt = "domino › "
+
+func (a *app) workspaceEditor(reader *workspaceReader) *term.Terminal {
+	editor := term.NewTerminal(struct {
+		io.Reader
+		io.Writer
+	}{reader, os.Stdout}, workspacePrompt)
+	editor.AutoCompleteCallback = a.completeWorkspace
+	return editor
 }
 
 func (a *app) banner(target string) {

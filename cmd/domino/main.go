@@ -236,6 +236,9 @@ func (a *app) run(args []string) error {
 		}
 		args = normalized
 	}
+	return a.runLocal(args)
+}
+func (a *app) runLocal(args []string) error {
 	command, rest := args[0], args[1:]
 	if command == "log-level" && !a.machine {
 		return errUsage
@@ -297,7 +300,7 @@ func (a *app) run(args []string) error {
 		}
 		switch rest[0] {
 		case "list", "add", "remove", "update", "switch", "rename", "set-url":
-			return a.run(rest)
+			return a.runLocal(rest)
 		}
 	case "select":
 		return a.selectNode(rest)

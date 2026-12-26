@@ -15,7 +15,7 @@ License: GNU General Public License version 3, reproduced in
 licenses/mihomo-GPL-3.0.txt. The upstream source and release tags are available at
 the project URL. Preserve the upstream notices when redistributing the core.
 
-The native CLI includes the Go runtime, go-shellwords, jsonschema/v5,
+The native CLI includes the Go runtime, jsonschema/v5,
 golang.org/x/sys, golang.org/x/term, yaml.v3, modernc.org/sqlite and its Go
 dependencies. See
 licenses/go-dependencies.txt for their notices and licensing terms.

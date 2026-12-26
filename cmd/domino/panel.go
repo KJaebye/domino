@@ -87,13 +87,10 @@ func (a *app) panel(title string, items []string, selected int, buttons func(int
 		if first < 0 {
 			first = 0
 		}
-		fmt.Print("\033[H\033[2J\033[1;36m  Domino  ·  ", clean(title), "\033[0m   / ", clean(query), "\r\n\r\n")
+		fmt.Print("\033[H\033[2J\033[1;36m  Domino  ·  ", fitText(clean(title), width-15), "\033[0m   / ", fitText(clean(query), width-textWidth(title)-15), "\r\n\r\n")
 		y := 3
 		for i := first; i < len(matches) && y < height-4; i++ {
-			label := []rune(clean(items[matches[i]]))
-			if len(label) > (width-6)/2 {
-				label = append(label[:(width-6)/2], '…')
-			}
+			label := fitText(clean(items[matches[i]]), width-6)
 			if i == selected {
 				fmt.Print("\033[7m › ")
 			} else {
@@ -108,10 +105,7 @@ func (a *app) panel(title string, items []string, selected int, buttons func(int
 		type hit struct{ x, y, end, index int }
 		var hits []hit
 		for i, item := range actions {
-			length := utf8.RuneCountInString(item.label) + 4
-			if a.zh {
-				length += utf8.RuneCountInString(item.label)
-			}
+			length := textWidth(item.label) + 4
 			if x+length > width {
 				fmt.Print("\r\n")
 				x = 1
@@ -152,7 +146,13 @@ func (a *app) panel(title string, items []string, selected int, buttons func(int
 			}
 		}
 		switch k {
-		case "\x03", "\x04", "\x1b":
+		case "\x04":
+			return -1, "", errWorkspaceExit
+		case "\x14":
+			if current >= 0 {
+				return current, "test", nil
+			}
+		case "\x03", "\x1b":
 			return -1, "", nil
 		case "\033[15~":
 			return current, "refresh", nil
@@ -300,7 +300,10 @@ func (a *app) configPanel() error {
 		case "catch":
 			args = []string{"catch"}
 		}
-		if e = a.run(args); e != nil {
+		if key == "test" {
+			args = []string{"test", "--config", name}
+		}
+		if e = a.runLocal(args); e != nil {
 			title = clean(e.Error())
 		} else {
 			title = "✓ " + key

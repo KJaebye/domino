@@ -100,7 +100,7 @@ func (a *app) traffic(args []string) error {
 				return err
 			}
 		} else {
-			fmt.Printf("↑ %.1f KiB/s  ↓ %.1f KiB/s  %d %s", up/1024, down/1024, len(current.Connections), a.tr("connections", "连接"))
+			fmt.Printf("↑ %s  ↓ %s  %d %s", trafficRate(up), trafficRate(down), len(current.Connections), a.tr("connections", "连接"))
 			if interactive {
 				fmt.Print("  [q]")
 			} else {

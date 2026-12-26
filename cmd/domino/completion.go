@@ -76,9 +76,10 @@ func (a *app) candidates(kind string) []string {
 		items = cfg.Groups
 		if kind == "node" {
 			items = append(items, cfg.Proxies...)
+			base, baseErr := filepath.EvalSymlinks(a.data)
 			for _, provider := range cfg.Providers {
 				items = append(items, provider.Payload...)
-				if provider.Path == "" {
+				if provider.Path == "" || baseErr != nil {
 					continue
 				}
 				path := provider.Path
@@ -86,7 +87,7 @@ func (a *app) candidates(kind string) []string {
 					path = filepath.Join(a.data, path)
 				}
 				path, err := filepath.EvalSymlinks(path)
-				if err != nil || !strings.HasPrefix(path, a.data+string(os.PathSeparator)) {
+				if err != nil || !strings.HasPrefix(path, base+string(os.PathSeparator)) {
 					continue
 				}
 				info, err := os.Stat(path)
