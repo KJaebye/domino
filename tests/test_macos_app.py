@@ -89,6 +89,9 @@ class AppPreparationTests(unittest.TestCase):
             self.assertEqual(info['CFBundleIconFile'], 'Domino.icns')
             self.assertEqual((app / 'Contents/Resources/Domino.icns').read_bytes()[:4], b'icns')
             self.assertEqual(list((app / 'Contents/MacOS').iterdir()), [app / native.EXECUTABLE])
+            if subprocess.check_output(['sysctl', '-in', 'hw.optional.arm64'], text=True).strip() == '1':
+                self.assertEqual(subprocess.check_output(
+                    ['lipo', '-archs', str(app / native.EXECUTABLE)], text=True).strip(), 'arm64')
             load = subprocess.check_output(['otool', '-l', str(app / native.EXECUTABLE)], text=True)
             self.assertIn('LC_UUID', load)
             subprocess.run(['codesign', '--verify', '--strict', str(app)], check=True, capture_output=True)
