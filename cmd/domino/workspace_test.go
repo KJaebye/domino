@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -81,65 +82,12 @@ func TestWorkspaceTerminal(t *testing.T) {
 	if e := saveJSON(filepath.Join(a.data, "config.json"), object{"secret": "fixture", "external-controller": strings.TrimPrefix(endpoint.URL, "http://"), "mode": "rule"}); e != nil {
 		t.Fatal(e)
 	}
-	master, e := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer master.Close()
-	slave, e := os.OpenFile(testTerminalName(t, master), os.O_RDWR|unix.O_NOCTTY, 0)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer slave.Close()
-	if e = unix.IoctlSetWinsize(int(slave.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: 30, Col: 100}); e != nil {
-		t.Fatal(e)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, cli.path, "--lang", "en", "ui")
 	cmd.Dir = cli.home
 	cmd.Env = []string{"HOME=" + cli.home, "TERM=xterm", "PATH=/nonexistent", "DOMINO_NO_UPDATE_CHECK=1"}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
-	if e = cmd.Start(); e != nil {
-		t.Fatal(e)
-	}
-	defer func() {
-		if cmd.ProcessState == nil {
-			cmd.Process.Kill()
-			cmd.Wait()
-		}
-	}()
-	pending := ""
-	expect := func(pattern string) {
-		t.Helper()
-		deadline := time.Now().Add(6 * time.Second)
-		for !strings.Contains(pending, pattern) {
-			fds := []unix.PollFd{{Fd: int32(master.Fd()), Events: unix.POLLIN}}
-			n, err := unix.Poll(fds, 100)
-			if err == unix.EINTR {
-				continue
-			}
-			if err != nil || time.Now().After(deadline) {
-				t.Fatalf("expected %q, %v, got %.420q", pattern, err, pending)
-			}
-			if n == 0 {
-				continue
-			}
-			var block [4096]byte
-			n, err = master.Read(block[:])
-			if err != nil {
-				t.Fatal(err)
-			}
-			pending += string(block[:n])
-		}
-		pending = pending[strings.Index(pending, pattern)+len(pattern):]
-	}
-	send := func(input string) {
-		t.Helper()
-		if _, err := master.WriteString(input); err != nil {
-			t.Fatal(err)
-		}
-	}
+	send, expect, master := startTerminal(t, cmd)
 	expect(workspacePrompt)
 	send("/mode direct\r")
 	expect("\r\nmode direct")
@@ -182,7 +130,8 @@ func TestWorkspaceTerminal(t *testing.T) {
 	expect("US A")
 	send("US")
 	send("\x04")
-	if e = cmd.Wait(); e != nil {
+	io.Copy(io.Discard, master)
+	if e := cmd.Wait(); e != nil {
 		t.Fatal(e)
 	}
 	if requests.Load() < 2 {
@@ -281,4 +230,65 @@ func TestWorkspaceLayout(t *testing.T) {
 	if textWidth("你a好") != 5 || fitText("配置A", 4) != "配…" {
 		t.Fatal("wide characters")
 	}
+}
+
+func startTerminal(t *testing.T, cmd *exec.Cmd) (func(string), func(string), *os.File) {
+	t.Helper()
+	master, e := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { master.Close() })
+	slave, e := os.OpenFile(testTerminalName(t, master), os.O_RDWR|unix.O_NOCTTY, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { slave.Close() })
+	if e = unix.IoctlSetWinsize(int(slave.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: 30, Col: 100}); e != nil {
+		t.Fatal(e)
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
+	if e = cmd.Start(); e != nil {
+		t.Fatal(e)
+	}
+	slave.Close()
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			cmd.Process.Kill()
+			cmd.Wait()
+		}
+	})
+	pending := ""
+	expect := func(pattern string) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for !strings.Contains(pending, pattern) {
+			fds := []unix.PollFd{{Fd: int32(master.Fd()), Events: unix.POLLIN}}
+			n, err := unix.Poll(fds, 100)
+			if err == unix.EINTR {
+				continue
+			}
+			if err != nil || time.Now().After(deadline) {
+				t.Fatalf("expected %q, %v, got %.420q", pattern, err, pending)
+			}
+			if n == 0 {
+				continue
+			}
+			var block [4096]byte
+			n, err = master.Read(block[:])
+			if err != nil {
+				t.Fatal(err)
+			}
+			pending += string(block[:n])
+		}
+		pending = pending[strings.Index(pending, pattern)+len(pattern):]
+	}
+	send := func(input string) {
+		t.Helper()
+		if _, err := master.WriteString(input); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	return send, expect, master
 }

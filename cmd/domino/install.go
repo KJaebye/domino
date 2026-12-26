@@ -20,7 +20,7 @@ const endBlock = "# END domino proxy"
 func stripBlock(text string) (string, error) {
 	for _, pair := range [][2]string{{beginBlock, endBlock}, {"# BEGIN robot-clash proxy", "# END robot-clash proxy"}} {
 		start, finish := pair[0], pair[1]
-		if strings.Count(text, start) != strings.Count(text, finish) {
+		if strings.Count(text, start) > 1 || strings.Count(text, start) != strings.Count(text, finish) {
 			return "", errors.New("incomplete shell integration block")
 		}
 		for strings.Contains(text, start) {
@@ -29,6 +29,12 @@ func stripBlock(text string) (string, error) {
 				return "", errors.New("invalid shell block")
 			}
 			j += len(finish)
+			if j < len(text) && text[j] != '\n' && text[j] != '\r' {
+				return "", errors.New("invalid shell block")
+			}
+			if j < len(text) && text[j] == '\r' {
+				j++
+			}
 			if j < len(text) && text[j] == '\n' {
 				j++
 			}
@@ -38,6 +44,12 @@ func stripBlock(text string) (string, error) {
 	return text, nil
 }
 func (a *app) integration(remove bool) (changes, error) {
+	return a.integrationFor(runtime.GOOS, remove)
+}
+
+const vscodeSetup = ".vscode-server/server-env-setup"
+
+func (a *app) integrationFor(platform string, remove bool) (changes, error) {
 	files := changes{}
 	loader := filepath.Join(a.prefs, "proxy.env")
 	if err := noLinks(loader); err != nil {
@@ -59,7 +71,15 @@ func (a *app) integration(remove bool) (changes, error) {
 			return nil, err
 		}
 	}
-	for _, name := range []string{".zshrc", ".bashrc", ".vscode-server/server-env-setup"} {
+	// Installation owns only the default shell for each platform. On removal
+	// also clean managed blocks left by older versions in other startup files.
+	names := []string{".zshrc"}
+	if remove {
+		names = []string{".zshrc", ".bashrc", vscodeSetup}
+	} else if platform == "linux" {
+		names = []string{".bashrc", vscodeSetup}
+	}
+	for _, name := range names {
 		path := filepath.Join(a.home, name)
 		if err = noLinks(path, filepath.Dir(path)); err != nil {
 			return nil, err
@@ -68,8 +88,11 @@ func (a *app) integration(remove bool) (changes, error) {
 		if e != nil && !os.IsNotExist(e) {
 			return nil, e
 		}
-		if e != nil && (remove || runtime.GOOS == "darwin" && name != ".zshrc" || runtime.GOOS == "linux" && name == ".zshrc") {
+		if e != nil && remove {
 			continue
+		}
+		if e != nil && name == vscodeSetup {
+			data = []byte("#!/bin/sh\n")
 		}
 		text, err := stripBlock(string(data))
 		if err != nil {
@@ -78,7 +101,7 @@ func (a *app) integration(remove bool) (changes, error) {
 		if !remove {
 			line := "[ ! -r \"$HOME/.config/domino/proxy.env\" ] || . \"$HOME/.config/domino/proxy.env\""
 			block := beginBlock + "\n" + line + "\n" + endBlock + "\n"
-			if strings.HasPrefix(text, "#!") && strings.Contains(text, "\n") {
+			if strings.HasPrefix(text, "#!") {
 				head, tail, _ := strings.Cut(text, "\n")
 				text = head + "\n" + block + tail
 			} else {
@@ -107,6 +130,9 @@ func writePreserve(path string, body []byte) error {
 	}
 	if info != nil {
 		return os.Chmod(path, info.Mode().Perm())
+	}
+	if strings.HasSuffix(path, "/"+vscodeSetup) {
+		return os.Chmod(path, 0700)
 	}
 	return nil
 }
