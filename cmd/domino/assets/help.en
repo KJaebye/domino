@@ -1,0 +1,61 @@
+
+usage: domino [USER@IP] COMMAND [ARGS] [options]
+
+Capture a local proxy and deploy independent proxy access to another computer
+over SSH.
+
+positional arguments:
+  COMMAND
+    language (lang)
+                   Show or save the interface language
+    upgrade        Check or upgrade Domino software; update manages profile
+                   subscriptions
+    catch          Select and capture an external proxy profile
+    deploy         Deploy a proxy to another computer
+    plan           Inspect target and source without changing the device
+    status         Show service, system proxy endpoint and outbound
+                   connectivity
+    scan           Scan external profiles and Domino-managed proxy profiles
+    doctor         Compare native and proxy HTTPS, DNS and routing without
+                   changing settings
+    nodes          Show policy groups, active selections and available nodes
+    select         Select a node interactively or by name
+    start          Start Domino and connect the system proxy
+    stop           Stop Domino and restore the system proxy
+    restart        Restart Domino and connect the system proxy
+    logs           Show proxy service logs
+    mode           Show or set proxy mode
+    log            Show or set log level; use logs for log content
+    test           Summarize node connectivity across profiles or inspect a
+                   profile's node latency
+    connections    Show connections with their rules/nodes, or close
+                   connections
+    traffic        Inline live traffic dashboard; --full uses the full screen
+    rules          Routing rule management
+    providers      Manage node and rule providers
+    tun            Manage TUN access while preserving routing mode and rules
+    shell          Terminal proxy management
+    ui             Open the terminal workspace
+    env            Print shell proxy settings; apply with eval "$(domino env)"
+    completion     Print zsh / bash Tab completion scripts
+    rollback       Restore service and environment files from the previous
+                   deployment on this or another computer
+    uninstall      Uninstall runtime and remove terminal integration, profiles
+                   and backups
+    export         Export core and profiles for offline installation on
+                   another computer
+    list           List all Domino-managed proxy profiles
+    add            Add a subscription profile
+    switch         Switch the local profile
+    update         Update a profile (all updates every online subscription)
+    remove         Remove a profile
+    rename         Rename a profile
+    set-url        Set a subscription URL
+
+optional arguments:
+  -h, --help       show this help message and exit
+  --version        show program's version number and exit
+  --lang {zh,en}   Language for this command only: zh or en
+
+Local: domino list; remote: domino user@host list; deploy: domino user@host
+deploy.
