@@ -4,7 +4,7 @@
 set -eu
 project=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 binary="$project/build/domino"
-if [ ! -x "$binary" ] || [ -n "$(find "$project/cmd/domino" "$project/src/domino_assets" "$project/go.mod" "$project/go.sum" -type f -newer "$binary" -print -quit)" ]; then
-    (cd "$project" && CGO_ENABLED=0 go build -trimpath -o "$binary" ./cmd/domino)
+if [ ! -x "$binary" ] || [ -n "$(find "$project/cmd/domino" "$project/cmd/domino-launcher" "$project/scripts/build-launchers.sh" "$project/src/domino_assets" "$project/go.mod" "$project/go.sum" -type f -newer "$binary" -print -quit)" ]; then
+    (cd "$project" && sh scripts/build-launchers.sh && CGO_ENABLED=0 go build -trimpath -o "$binary" ./cmd/domino)
 fi
 exec "$binary" "$@"

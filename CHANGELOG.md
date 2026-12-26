@@ -4,6 +4,9 @@
 
 ## 2.0.0（开发中）
 
+- macOS 使用独立的 Go 启动器，签名后校验 Mach-O UUID。相同启动器构建与应用标识下，单独修改 CLI 不会改变启动器身份。私网访问仍需系统授权。
+- 恢复控制台交互菜单、实时流量和带引号的节点补全。安装时只修改平台默认 Shell 的启动文件，Linux 同时保留 VS Code Server 接入。
+- 恢复配置测速并发、Agent 操作记录重放及旧命令参数兼容。
 - 使用 Go 实现原生 CLI、终端界面、Agent 和 SSH 部署，构建 macOS、Linux 的 arm64 和 amd64 压缩包。
 - 保留旧版配置库和隐藏命令兼容入口。使用纯 Go SQLite 驱动读取 v2rayN 数据库的私有副本，支持 ClashX 和 Clash Verge 保存配置。
 - 增加临时 HOME、独立 Mihomo、订阅服务、资源校验和 macOS LaunchAgent 回归测试。

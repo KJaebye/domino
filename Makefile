@@ -1,17 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-only
-.PHONY: build test verify cross package
+.PHONY: build test verify cross package launchers
 
-build:
+build: launchers
 	CGO_ENABLED=0 go build -trimpath -o build/domino ./cmd/domino
 
-test:
+launchers:
+	@sh scripts/build-launchers.sh
+
+test: launchers
 	go test -count=1 ./...
 
 verify: build
 	go vet ./...
 	DOMINO_NO_UPDATE_CHECK=1 DOMINO_TEST_CLI="$(CURDIR)/build/domino" go test -race -count=1 ./...
 
-cross:
+cross: launchers
 	@set -e; for system in darwin linux; do \
 		for arch in arm64 amd64; do \
 			echo "Building $$system/$$arch"; \

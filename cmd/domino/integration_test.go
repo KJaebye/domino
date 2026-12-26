@@ -3,11 +3,8 @@ package main
 
 import (
 	"encoding/json"
-
 	"fmt"
-	"github.com/santhosh-tekuri/jsonschema/v5"
 	"net"
-
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,6 +14,8 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/santhosh-tekuri/jsonschema/v5"
 )
 
 func freePort(t *testing.T) int {
@@ -153,8 +152,9 @@ func TestPrivateLaunchAgent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	check(copyFile(cli.path, filepath.Join(root, "cli/domino"), 0700))
-	check(makeApp(root))
+
+	const fixtureID = appID + ".test"
+	check(buildMacApp(root, fixtureID))
 	check(copyFile(os.Getenv("DOMINO_TEST_CORE"), filepath.Join(root, "mihomo"), 0700))
 	api := freePort(t)
 	port := freePort(t)
@@ -168,9 +168,22 @@ func TestPrivateLaunchAgent(t *testing.T) {
 	check(e)
 	label := "io.github.kjaebye.domino.test." + id
 	s := service{domain: fmt.Sprintf("gui/%d", os.Getuid()), label: label, path: filepath.Join(root, label+".plist")}
-	check(plist(s.path, launchSpec(s, root, config, filepath.Join(root, "fixture.log"))))
+	spec := launchSpec(s, root, config, filepath.Join(root, "fixture.log"))
+	spec["AssociatedBundleIdentifiers"] = []string{fixtureID}
+	check(plist(s.path, spec))
 	check(s.owned())
 	target := os.Getenv("DOMINO_TEST_LAN_URL")
+	if target != "" || os.Getenv("DOMINO_TEST_LAN_IP") != "" {
+		appPath := filepath.Join(root, "Domino.app")
+		check(exec.Command(registerTool, "-f", appPath).Run())
+		defer func() { check(exec.Command(registerTool, "-u", appPath).Run()) }()
+	}
+	if addr := os.Getenv("DOMINO_TEST_LAN_IP"); addr != "" {
+		if target != "" {
+			t.Fatal("set only one LAN target")
+		}
+		target = privateFixture(t, addr, id)
+	}
 	if target == "" {
 		// Even offline, require successful forwarding before and after restart.
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -187,8 +200,10 @@ func TestPrivateLaunchAgent(t *testing.T) {
 	// with the same client, without inheriting proxy settings or curlrc.
 	via := fmt.Sprintf("http://127.0.0.1:%d", port)
 	status := ""
-	request := func(proxy string) (string, error) {
+	request := func(stage, proxy string) (string, error) {
+		start := time.Now()
 		b, e := exec.Command("/usr/bin/curl", "-q", "--silent", "--output", "/dev/null", "--write-out", "%{http_code}", "--max-time", "8", "--noproxy", "", "--proxy", proxy, "--url", target).Output()
+		t.Logf("%s HTTP %s (%s), curl error %v", stage, b, time.Since(start).Round(time.Millisecond), e)
 		return string(b), e
 	}
 
@@ -196,7 +211,7 @@ func TestPrivateLaunchAgent(t *testing.T) {
 	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Scheme != "http" && u.Scheme != "https" {
 		t.Fatal("invalid test URL")
 	}
-	status, e = request("")
+	status, e = request("native", "")
 	check(e)
 	if len(status) != 3 || status[0] < '2' || status[0] > '3' {
 		t.Fatalf("native HTTP %s", status)
@@ -206,10 +221,12 @@ func TestPrivateLaunchAgent(t *testing.T) {
 		check(child.Start())
 		defer func() { child.Process.Kill(); child.Wait() }()
 		check(a.ready())
-		got, e := request(via)
-		check(e)
-		if got != status {
-			t.Fatalf("standalone core HTTP %s, native %s", got, status)
+		got, e := request("standalone", via)
+		if e != nil || got != status {
+			t.Errorf("standalone core HTTP %s, native %s", got, status)
+			if os.Getenv("DOMINO_TEST_LAN_IP") != "" {
+				_, _ = request("direct control after failure", "")
+			}
 		}
 	}()
 
@@ -221,10 +238,12 @@ func TestPrivateLaunchAgent(t *testing.T) {
 			if active, _ := s.state(); !active {
 				t.Fatal("not running")
 			}
-			got, e := request(via)
-			check(e)
-			if got != status {
-				t.Fatalf("launch cycle %d: HTTP %s, native %s", i+1, got, status)
+			got, e := request(fmt.Sprintf("launch %d", i+1), via)
+			if e != nil || got != status {
+				t.Errorf("launch cycle %d: HTTP %s, native %s", i+1, got, status)
+				if os.Getenv("DOMINO_TEST_LAN_IP") != "" {
+					_, _ = request("direct control after failure", "")
+				}
 			}
 		}()
 		if active, _ := s.state(); active {

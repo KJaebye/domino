@@ -372,10 +372,6 @@ func (a *app) runLocal(args []string) error {
 }
 
 func main() {
-	if path, err := os.Executable(); err == nil && strings.HasSuffix(path, "/Domino.app/Contents/MacOS/Domino") {
-		os.Exit(supervisor(os.Args[1:]))
-	}
-
 	home, err := os.UserHomeDir()
 	if err == nil {
 		a := newApp(home)

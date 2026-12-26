@@ -74,16 +74,11 @@ func TestSupervisorExit(t *testing.T) {
 	c := isolatedCLI(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "Domino.app/Contents/MacOS/Domino")
-	if err := copyFile(c.path, path, 0700); err != nil {
-		t.Fatal(err)
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS signed launcher")
 	}
-	if runtime.GOOS == "darwin" {
-		if err := copyFile(c.path, filepath.Join(root, "cli/domino"), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := makeApp(root); err != nil {
-			t.Fatal(err)
-		}
+	if err := makeApp(root); err != nil {
+		t.Fatal(err)
 	}
 	c.path = path
 	c.invoke("", 64, "relative-command")

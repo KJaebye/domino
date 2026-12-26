@@ -846,9 +846,9 @@ HTTP/file providers 会连同缓存资源迁移，并改为目标上的相对路
 频繁开发时按改动范围运行聚焦测试；完整回归和构建流程见 [贡献指南](../CONTRIBUTING.md)。
 
 ```bash
-go test ./...
+make test
 ```
 
-默认运行 Go 测试。完整测试使用独立 CLI、临时 HOME 和指定的 Mihomo 内核。SSH 部署、服务管理、TUN 和桌面代理需要另外在隔离的目标机上验证。
+默认构建原生启动器并运行 Go 测试。完整测试使用独立 CLI、临时 HOME 和指定的 Mihomo 内核。SSH 部署、服务管理、TUN 和桌面代理需要另外在隔离的目标机上验证。
 
 命令入口统一使用 `domino`。新设备请使用 `domino USER@IP deploy`；已有设备的命名升级见上文。

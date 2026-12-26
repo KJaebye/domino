@@ -3,52 +3,16 @@ package main
 
 import (
 	"errors"
-	"fmt"
-	icons "github.com/KJaebye/domino/src/domino_assets"
-	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"runtime"
-	"syscall"
+
+	icons "github.com/KJaebye/domino/src/domino_assets"
 )
 
 const appID = "io.github.kjaebye.domino"
 const registerTool = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
-func supervisor(args []string) int {
-	if len(args) < 1 || !filepath.IsAbs(args[0]) {
-		return 64
-	}
-	child := exec.Command(args[0], args[1:]...)
-	child.Stdout, child.Stderr = os.Stdout, os.Stderr
-	signals := make(chan os.Signal, 4)
-	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
-	defer signal.Stop(signals)
-	if err := child.Start(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 71
-	}
-	done := make(chan error, 1)
-	go func() { done <- child.Wait() }()
-	for {
-		select {
-		case sig := <-signals:
-			child.Process.Signal(sig)
-		case err := <-done:
-			if err == nil {
-				return 0
-			}
-			if exit, ok := err.(*exec.ExitError); ok {
-				if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
-					return 128 + int(status.Signal())
-				}
-				return exit.ExitCode()
-			}
-			return 71
-		}
-	}
-}
 func plist(path string, value object) error {
 	if err := saveJSON(path, value); err != nil {
 		return err
@@ -56,9 +20,12 @@ func plist(path string, value object) error {
 	return exec.Command("/usr/bin/plutil", "-convert", "xml1", path).Run()
 }
 func makeApp(root string) error {
+	return buildMacApp(root, appID)
+}
+func buildMacApp(root, identity string) error {
 	app := filepath.Join(root, "Domino.app")
 	binary := filepath.Join(app, "Contents/MacOS/Domino")
-	if err := copyFile(filepath.Join(root, "cli/domino"), binary, 0700); err != nil {
+	if err := writeLauncher(binary, runtime.GOARCH, identity); err != nil {
 		return err
 	}
 	if err := checkArch(binary, "darwin", runtime.GOARCH); err != nil {
@@ -70,14 +37,21 @@ func makeApp(root string) error {
 	if err := save(filepath.Join(app, "Contents/Resources/Domino.icns"), icons.Icon); err != nil {
 		return err
 	}
-	info := object{"CFBundleExecutable": "Domino", "CFBundleIdentifier": appID, "CFBundleName": "Domino", "CFBundleDisplayName": "Domino", "CFBundlePackageType": "APPL", "CFBundleVersion": "2", "CFBundleIconFile": "Domino.icns", "LSUIElement": true, "DominoManaged": 1, "NSLocalNetworkUsageDescription": "Domino connects directly to local devices and services when a DIRECT rule matches."}
+	displayName := "Domino"
+	if identity != appID {
+		displayName = "Domino LAN Test"
+	}
+	info := object{"CFBundleExecutable": "Domino", "CFBundleIdentifier": identity, "CFBundleName": "Domino", "CFBundleDisplayName": displayName, "CFBundlePackageType": "APPL", "CFBundleVersion": "2", "CFBundleIconFile": "Domino.icns", "LSUIElement": true, "DominoManaged": 1, "NSLocalNetworkUsageDescription": "Domino connects directly to local devices and services when a DIRECT rule matches."}
 	if err := plist(filepath.Join(app, "Contents/Info.plist"), info); err != nil {
 		return err
 	}
-	if err := exec.Command("/usr/bin/codesign", "--force", "--sign", "-", "--identifier", appID, app).Run(); err != nil {
+	if err := exec.Command("/usr/bin/codesign", "--force", "--sign", "-", "--identifier", identity, app).Run(); err != nil {
 		return err
 	}
-	return exec.Command("/usr/bin/codesign", "--verify", "--strict", app).Run()
+	if err := exec.Command("/usr/bin/codesign", "--verify", "--strict", app).Run(); err != nil {
+		return err
+	}
+	return verifyLauncherUUID(binary)
 }
 func launchSpec(s service, root, config, logs string) object {
 	data := filepath.Join(root, "data")
