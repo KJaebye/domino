@@ -197,6 +197,8 @@ func (a *app) run(args []string) error {
 		if len(rest) == 0 || len(rest) == 1 && rest[0] == "--unset" {
 			return a.env(len(rest) > 0)
 		}
+	case "tun", "shell":
+		return a.policy(command, rest)
 	case "status":
 		if len(rest) == 0 {
 			return a.status()
