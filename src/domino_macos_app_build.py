@@ -88,10 +88,16 @@ def prepared(ctx):
             'NSLocalNetworkUsageDescription':
                 'Domino connects directly to local devices and services when a DIRECT rule matches.'}))
         try:
-            subprocess.run(['/usr/bin/xcrun', 'clang', '-Os', '-Wall', '-Wextra', '-Werror',
+            # A translated build process can default to Intel on Apple silicon.
+            arm = subprocess.check_output(['/usr/sbin/sysctl', '-in', 'hw.optional.arm64'],
+                                          text=True, timeout=10).strip()
+            arch = 'arm64' if arm == '1' else 'x86_64'
+            subprocess.run(['/usr/bin/xcrun', 'clang', '-arch', arch, '-Os', '-Wall', '-Wextra', '-Werror',
                             '-DDOMINO_APPLICATION_ID=' + json.dumps(BUNDLE_ID),
                             '-mmacosx-version-min=11.0', str(source), '-o', str(binary)],
                            capture_output=True, check=True, timeout=60)
+            subprocess.run(['/usr/bin/lipo', str(binary), '-verify_arch', arch],
+                           capture_output=True, check=True, timeout=10)
             load = subprocess.check_output(['/usr/bin/otool', '-l', str(binary)], text=True, timeout=10)
             uuids = re.findall(r'\buuid ([0-9A-Fa-f-]{36})', load)
             if not uuids or any(int(value.replace('-', ''), 16) == 0 for value in uuids):
