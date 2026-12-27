@@ -1,0 +1,43 @@
+usage: domino [USER@IP] test [NAME] [options]
+
+Test HTTPS request latency in milliseconds, not download bandwidth.
+Omit the name to summarize all profiles; use an exact profile name for node details.
+Exact names take precedence; unique substrings select directly, otherwise candidates are shown.
+
+Positional arguments:
+  NAME                 Node or policy group name, including a unique
+                       substring; omit or use all for a profile summary
+
+Options:
+  -h, --help           Show this help message and exit
+  --user USER          SSH username; default to SSH configuration
+  --ssh-port SSH_PORT  SSH port; default to SSH configuration, usually 22
+  --identity IDENTITY  SSH private key path; passwords are not saved
+  --batch              Disable SSH and sudo password prompts
+  --url URL            HTTPS latency test URL (default:
+                       https://www.gstatic.com/generate_204)
+  --timeout MS         Per-item timeout, default 5000 ms (5 seconds), range
+                       100–60000
+  --json               Output JSON for scripts or agents
+  --verbose            Show paths, diagnostic details and operation notes
+
+Compatibility option (usually unnecessary):
+  --config CONFIG      Test all nodes in a saved profile without switching the
+                       active profile
+  --node NODE          Exact node name or unique substring; quote names
+                       containing brackets or spaces
+  --group GROUP        Explicitly match a policy group and test its members
+  --all                Summarize by profile, equivalent to omitting the name
+
+Examples:
+  domino test                              Summarize local profiles
+  domino test Auto                         Test a matching group
+  domino test US-TRI002                     Test a uniquely matching node
+  domino test "[HY2]US-TRI002"               Quote brackets or spaces
+  domino test Auto --timeout 10000          Wait up to 10 seconds per item
+  domino user@192.0.2.10 test               Summarize remote profiles
+  domino user@192.0.2.10 test Auto          Test a remote group
+
+--url and --timeout require values; omit the entire option to use its default.
+SSH alias example: domino my-server test; supports --user, --ssh-port, --identity and --batch.
+Run domino nodes to see node and policy group names.

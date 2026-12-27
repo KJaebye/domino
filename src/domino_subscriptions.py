@@ -357,7 +357,6 @@ def _registration(bundle):
 def validate_install_registration(ctx, bundle: Path):
     """Preflight before installer destructive writes; performs no mutations."""
     try:
-        from domino_sources import read_source
         _registration(bundle)
         data = Path(bundle) / 'data'
         _validate_cache(data)

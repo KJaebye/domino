@@ -12,7 +12,7 @@ domino catch    # 选择外部配置，保存到 Domino 配置库
 domino user@192.168.1.10 deploy    # 将翻墙能力复制到指定电脑
 ```
 
-先按 [安装步骤](../README.md#1-安装) 创建并激活 venv，再用 `python -m pip install --upgrade domino-proxy` 安装 CLI。Python 包不包含 Mihomo；首次在本机使用代理时，再运行 `domino-install` 联网下载内核并配置后台服务。仅管理远端可跳过本机初始化。下文的 `./install.sh` 用于源码安装。
+先按 [安装步骤](../README.md#1-安装) 构建原生 CLI。只管理远端无需安装本机服务。本机使用代理时执行 `./build/domino init`，或使用原生包中的 `domino-install`。
 
 安装结束统一显示“安装结果”：后台服务、配置、补全、终端代理策略和实际出网分别列出。无订阅时下一步是 `domino add "名称"`；已有配置时使用 `domino status` 检查应用接入。服务已启动不等于浏览器或当前终端已经使用代理。
 
@@ -22,15 +22,19 @@ domino user@192.168.1.10 deploy    # 将翻墙能力复制到指定电脑
 
 ```bash
 domino upgrade check       # 手动检查正式最新版
-domino upgrade             # 按原安装渠道下载并升级软件
+domino upgrade             # 仅升级 Domino 管理程序
+domino upgrade mihomo      # 仅升级 Mihomo 内核
+domino upgrade geo         # 仅更新已安装或当前规则需要的 Geo 数据库
 domino upgrade auto on     # 运行 domino 时，发现新版后自动升级
 domino upgrade auto off    # 恢复为仅检查和提示
 domino upgrade auto status # 查看自动升级偏好
 ```
 
-`domino update NAME` 继续表示更新指定配置的订阅内容，与软件升级无关。软件升级当前支持可识别的 APT、Homebrew 和非 editable 的 pip/pipx 虚拟环境；源码、独立 runtime 或未知安装方式显示下载页面，要求使用原安装方式，不覆盖入口。升级后重新运行当前命令入口核验版本，失败或读回版本不符时报告未完成。软件升级不调用服务重启或切换订阅。
+`domino update NAME` 更新配置订阅。软件升级支持可识别的 APT 和 Homebrew 安装。源码和独立压缩包请通过原安装方式更新。升级后读回版本，不自动重启服务或切换订阅。
 
-自动升级默认关闭，偏好保存在权限受限的 `~/.config/domino/upgrade.json`；它在运行不带参数的 `domino` 时触发，不安装定时任务。APT 自动升级使用非交互 sudo，无可用权限时报告失败，需手动运行 `domino upgrade`；不会弹出后台密码询问。设置 `DOMINO_NO_UPDATE_CHECK=1` 可跳过首页自动检查与自动升级，显式 `domino upgrade check` 仍会联网查询。
+内核和 Geo 独立管理。交互界面使用 `/upgrade mihomo`、`/upgrade geo`，也可以输入 `/upgrade` 选择。内核更新比较稳定版号，不降级。Geo 更新比较 SHA-256，仅下载内容变化或缺失的文件。两者都会先用当前配置验证，不自动重启服务。要立即生效可运行 `domino restart`。macOS 使用 TUN 时需要先关闭 TUN，更新后再开启，让受保护的内核及数据库同步。
+
+自动升级仅适用于 Domino 管理程序，默认关闭，偏好保存在权限受限的 `~/.config/domino/upgrade.json`；它在运行不带参数的 `domino` 时触发，不安装定时任务。APT 自动升级使用非交互 sudo，无可用权限时报告失败，需手动运行 `domino upgrade`；不会弹出后台密码询问。设置 `DOMINO_NO_UPDATE_CHECK=1` 可跳过首页自动检查与自动升级，显式 `domino upgrade check` 仍会联网查询。
 
 ## TUN 接入
 
@@ -50,7 +54,7 @@ UI 使用 `/tun` 选择开启、关闭或状态，也可输入 `/tun on/off/stat
 
 DNS 使用 `dns-mode: disabled`，不改写系统 DNS 设置；启用/启动时读取系统的非回环 DNS 上游，避免内部解析递归到本机 stub。继续读取系统 hosts，使用内部 DNS 劫持及 HTTP/TLS/QUIC 嗅探辅助规则匹配。网络或 VPN 的 DNS 发生变化后，运行 `domino restart` 刷新上游。需要内核能读回 `tun.dns-mode=disabled`；不兼容内核会报告失败并尝试恢复，本轮独立内核验证使用 Mihomo v1.19.34。
 
-Linux 需要 systemd、`ip` 与 `/dev/net/tun`；首次开启需 sudo。Domino 只添加受管理的服务 drop-in，授予 `CAP_NET_ADMIN`/`CAP_NET_RAW`，内核仍以原用户运行；关闭时移除该 drop-in。macOS 首次开启需 sudo，并需要完整的已签名 Domino 原生应用：将原生启动器和内核复制到 root 所有、不可由普通用户写入的专用目录，使用按用户区分的 LaunchDaemon，暂停原 LaunchAgent；关闭后删除专用服务并恢复用户 LaunchAgent。特权服务不执行用户可写的 Python 脚本。`--batch` 禁止密码询问，需要预先具备权限。
+Linux 需要 systemd、`ip` 与 `/dev/net/tun`；首次开启需 sudo。Domino 只添加受管理的服务 drop-in，授予 `CAP_NET_ADMIN`/`CAP_NET_RAW`，内核仍以原用户运行；关闭时移除该 drop-in。macOS 首次开启需 sudo，并需要完整的已签名 Domino 原生应用：将原生启动器和内核复制到 root 所有、不可由普通用户写入的专用目录，使用按用户区分的 LaunchDaemon，暂停原 LaunchAgent；关闭后删除专用服务并恢复用户 LaunchAgent。特权服务不执行用户可写的脚本。`--batch` 禁止密码询问，需要预先具备权限。
 
 TUN 偏好保存在运行目录的 `tun-policy.json`，变更前备份配置。配置校验、网卡/路由读回或节点恢复失败时尝试恢复旧配置和服务；恢复不完整会保留备份并明确报告。重新安装或回滚运行环境前应先 `domino tun off`；卸载会清理已确认属于 Domino 的 TUN 服务和权限。TUN 就绪仅表示配置、网卡和路由已读回，不表示所有目的站点均可访问。macOS 真机与公司 VPN 共存仍需独立验收。
 
@@ -62,7 +66,7 @@ TUN 偏好保存在运行目录的 `tun-policy.json`，变更前备份配置。�
 
 安装前已经打开的终端不会重新读取启动文件；重新打开终端即可，或仅在这些旧窗口里手动加载一次。`completion=未注册`、`_domino: none` 表示当前 Zsh 尚未加载补全，并不表示安装文件丢失。
 
-Homebrew / apt 另外提供标准补全文件，需要 shell 自身的补全机制已启用。**只执行 pip 安装 CLI，且没有运行 `domino-install` 的设备**尚未接入本机终端加载器；仅管理远端而不初始化本机服务时，可将对应一行加入 `~/.zshrc` 或 `~/.bashrc`，以后新开终端便自动加载：
+请确保当前 shell 已启用补全。
 
 ```bash
 # zsh
@@ -140,7 +144,7 @@ domino catch --source '/path/to/config.yaml' --resource-dir '/path/to/shared'
 domino export --arch arm64 --source '/path/to/config.yaml' --resource-dir '/path/to/shared' --output ./device-proxy.tar.gz
 ```
 
-找到的 provider、证书、私钥和 Geo 数据库会复制到 Domino 私有快照及运行资源目录，改写为包内引用；删除源目录后仍可独立使用。文件缺失时给出资源类型及补充目录的提示；必需 Geo 数据缺失会在内核校验前明确失败。在线订阅不读取其引用的本机 provider/证书文件。资源复制不修改来源文件；全部所选配置完成捕获后，再按上述规则启用 Domino。
+找到的 provider、证书、私钥和 Geo 数据库会复制到 Domino 私有快照及运行资源目录，改写为包内引用；删除源目录后仍可独立使用。文件缺失时给出资源类型及补充目录的提示；必需 Geo 数据缺失时，自动按需下载并校验 SHA-256，下载或验证失败时停止应用新配置。在线订阅不读取其引用的本机 provider/证书文件。资源复制不修改来源文件；全部所选配置完成捕获后，再按上述规则启用 Domino。
 
 按可携带配置内容及依赖资源摘要去重，忽略客户端端口、控制密钥等运行设置。相同内容无论文件名或来源是否不同，以及是否已经登记为在线订阅，均跳过，不创建新配置或缓存版本。内容变化时可更新同一来源的非当前快照并保留用户命名；若对应快照正在使用，另存为新快照，保留当前配置和原缓存版本。不会从外部客户端索引借用在线订阅地址。
 
@@ -187,7 +191,7 @@ TUI 对应 `/list`、`/add`、`/switch`、`/update`、`/rename`、`/remove`、`/
 
 安装、跨设备部署和 `export` 默认使用代理端口 `17897`、API 端口 `19091`，无需填写端口参数。没有订阅时会显示“待添加订阅”：后台服务和控制接口已经就绪，基础配置拒绝代理流量，尚不具备代理出网能力。普通本机初始化默认关闭系统代理和终端代理策略；远程部署完成后自动接通目标机支持的桌面系统代理，终端代理策略保持独立；安装 shell 加载器并不代表开启代理，重装和迁移的策略保留规则见下文。配置好订阅后，可用 `domino start` 开启 Domino 并接通系统代理，终端代理独立用 `domino shell on`。安装成功后运行 `~/.local/bin/domino ui` 进入持续交互工作台；`~/.local/bin` 已在 PATH 中时可直接使用 `domino ui`。
 
-重复运行安装程序时保留已有配置作为来源，优先复用已安装版本对应的内核压缩包缓存，并按照安装记录中的 SHA-256 重新校验。缓存缺失或校验失败、首次安装、显式指定 `--mihomo-version` 时仍查询官方版本信息。下载错误会区分订阅、provider、GitHub 版本信息和内核安装包。重新安装会重启服务；日常更新订阅使用 `domino update "名称"`。
+Go 版优先使用 `--core` 指定的文件。未指定版本时，优先复用本机已有且平台、架构匹配的内核。首次下载或指定 `--mihomo-version` 时，默认直连[新加坡镜像](https://downloads.oetree.cc/mihomo/latest.json)获取版本索引和内核包。直连下载或校验失败后，用 `--local-proxy` 指定的代理重试。未指定时沿用终端 HTTPS 代理及 `NO_PROXY` 设置。没有适用的代理或重试失败时，改从 GitHub 官方发布页重新获取版本信息和安装包。镜像每天同步最近三个稳定版，指定版本不会自动改成最新版。下载后校验 SHA-256、压缩格式和目标架构。重新安装会重启服务；日常更新订阅使用 `domino update "名称"`。
 
 ```bash
 domino ui
@@ -230,7 +234,7 @@ Tab 补全命令，↑↓ 导航或查阅输入历史，Enter 确认，Esc 返�
 
 状态栏每 2 秒读取控制接口和流量计数，平时只显示实时速率、连接数和命令入口；操作面板打开时显示当前操作的快捷键。`/traffic` 选择内嵌面板后显示实时速率、累计值、连接、内核内存、双向趋势和峰值，按 Esc 或在 `/traffic` 菜单中选择关闭；`/traffic --full` 可使用独立全屏监控，q 退出后返回 UI，完整用法通过 `/help` 查看，不会反复发起外网测速。速率按 B/s、KiB/s、MiB/s 自动选择单位，小流量不会一律舍入为 0.0 KiB/s；尚未完成采样时显示 `—`，刷新失败时给出重试提示。系统代理若未开启、指向其他端口或使用 PAC，底栏会保留简短提示：经过其他客户端的流量不会计入 Domino。如需切换，可在界面执行 `/start`。“接口在线”不等于代理出网成功；使用 `/status` 进行实际出网验证。操作记录和输入历史仅保留在本次会话中。`/test` 的完成数、可用/不可用数及耗时在底栏更新；单配置结果以 `●` 标记当前配置及运行内核实际选中的节点。`/status` 沿用 CLI 的完整状态、系统代理目标和颜色；已停止显示红色实心圆点，Ubuntu 无桌面会话会明确说明。
 
-新界面使用 prompt-toolkit。通过 pip 安装 Domino 时自动安装依赖；部署包会携带源环境可用的 UI 组件，目标无需另行 pip 下载。使用源码生成完整部署包前，建议先在虚拟环境安装项目依赖。离线包升级管理程序时会保留携带的 UI 组件和许可证。
+交互界面由 Go 实现，使用 `domino ui` 启动。
 
 `domino -h` 只列出顶层命令和命令组。组内操作在对应帮助中查看，例如 `domino list -h`、`domino rules -h`、`domino proxy -h`；单个操作的参数可继续用 `domino add -h` 查看。
 
@@ -357,7 +361,7 @@ Domino 将两层分开保存：
 
 `configs add` 和 `configs set-url` 也接受 `--url 'https://...'`，便于脚本使用；交互使用建议省略，避免地址进入 shell 历史。地址和配置保存于当前用户权限受限的 `~/.config/domino/subscriptions/`，列表只显示来源主机，不显示路径或密钥。每台设备独立保存自己的订阅目录；部署当前配置不会顺带复制全部订阅地址。
 
-更新复用本机已安装的 Mihomo，不下载或升级内核，不修改系统代理或 shell 环境。先下载 provider 等资源并由内核校验；应用时保留代理/控制端口、控制密钥、当前模式和日志级别，同名且仍有效的手动节点选择会保留，各订阅也保存自己的选择。切换和当前订阅更新在配置校验、内核加载及节点选择恢复成功后直接生效，不检查出网，也不会因节点不可用或测试网站不可达而回滚；配置校验、加载或提交失败仍恢复原配置和运行时选择。切换成功只表示配置已应用，实际 HTTPS 出网请另用 `domino status` 检查。切换/应用需要 Domino 服务正在运行，必要时先执行 `domino start`。切换可能使部分连接重新建立。
+更新订阅不会升级已有 Mihomo，也不修改系统代理或 shell 环境。已安装的运行环境缺少内核时自动补齐。按新规则检查本地 Geo 文件，优先复用运行目录和该订阅的缓存，齐全时不请求 Geo 索引。缺少的文件按需下载，默认直连自有镜像，失败后尝试可用代理，最后从 GitHub 获取对应文件和摘要。显式资源源保持独立。先下载 provider 等资源并由内核校验；应用时保留代理/控制端口、控制密钥、当前模式和日志级别，同名且仍有效的手动节点选择会保留，各订阅也保存自己的选择。切换和当前订阅更新在配置校验、内核加载及节点选择恢复成功后直接生效，不检查出网，也不会因节点不可用或测试网站不可达而回滚；配置校验、加载或提交失败仍恢复原配置和运行时选择。切换成功只表示配置已应用，实际 HTTPS 出网请另用 `domino status` 检查。切换/应用需要 Domino 服务正在运行，必要时先执行 `domino start`。切换可能使部分连接重新建立。
 
 安装时也可通过 `./install.sh --subscription 'https://...' --name '主力机场'` 直接提供订阅，安装成功后会关联当前配置；省略 `--name` 时沿用已有名称或使用主机名。通常建议安装后通过隐藏输入的 `configs add` 添加地址。旧版本复制进来的配置没有完整订阅地址，可先另存为快照，再手动添加订阅。快照可以切换，但没有地址时不能在线更新。
 
@@ -427,9 +431,9 @@ Domino 不自动降级为依赖源电脑的 SSH 转发。本机代理出网正�
 
 ## 开始使用
 
-源电脑需要 Python 3.9+、OpenSSH、curl。通过 pip 安装会自动安装 PyYAML；部署包会携带可跨平台运行的纯 Python YAML 解析组件。源码环境也可使用 Mac 自带 Ruby 解析 YAML。目标设备需要 Python 3.9+、curl、tar、systemd，以及具备 sudo 权限的普通 SSH 用户。
+源电脑需要 OpenSSH 客户端。使用完整压缩包时，请将 `domino-targets/` 保留在 CLI 旁。安装和部署会一起复制其他平台的 CLI，因此目标机器也能继续跨平台部署。若直接从源码目录运行 `./build/domino`，可先执行 `make cross` 并保留同目录的目标二进制。Linux 目标需要 SSH 服务、tar、systemd 和具备 sudo 权限的普通用户。
 
-基础命令可以直接从源码目录运行；新交互界面需要 UI 组件，使用下方虚拟环境安装方式可一并安装：
+交互界面内置于 CLI。可以直接从源码目录运行。
 
 ```bash
 cd domino
@@ -438,15 +442,14 @@ cd domino
 
 按提示在 Mac 终端输入 SSH 和目标 sudo 密码。密码不会保存。SSH 已有密钥或 Host 配置同样可用，保持正常的主机密钥验证。
 
-也可以安装为独立命令：
+构建独立命令
 
 ```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -e '.[yaml]'
-.venv/bin/domino --help
+make build
+./build/domino --help
 ```
 
-0.5.0 起部署时也会在目标机安装 `~/.local/bin/domino`，不要求目标机预先安装 Python 包。可用完整路径执行；如果希望直接输入 `domino`，在当前终端运行 `export PATH="$HOME/.local/bin:$PATH"`。
+目标机安装入口为 `~/.local/bin/domino`。如果目录不在 PATH 中，可运行 `export PATH="$HOME/.local/bin:$PATH"`。
 
 在一台由 Domino 部署过的电脑上，继续部署另一台：
 
@@ -460,11 +463,11 @@ python3 -m venv .venv
 
 ## 分发与可配置资源源
 
-`./install.sh` 一次完成管理程序、内核、基础配置和后台服务安装。终端策略与加载器所需的 `domino_shell` 模块随部署包和 wheel 一并分发。PyPI 包 `domino-proxy` 另提供 `domino-install` 安装入口；pip/pipx 本身只安装管理命令，需要本机服务时再显式运行 `domino-install`。Linux 初始化需要普通用户的 sudo 权限。只读扫描、导出和部署已有兼容配置无需先安装本机 Domino 服务。
+`./install.sh` 安装管理程序、内核、基础配置及后台服务。Linux 初始化需要普通用户的 sudo 权限。只读扫描、导出和部署已有兼容配置无需先安装本机服务。
 
-通过环境变量 `DOMINO_RESOURCE_BASE=https://你的公共资源域名/domino/`，或 `~/.config/domino/downloads.json` 的 `resource_base` 字段指定直连资源源。指定后，内核元数据、二进制与所需 Geo 数据从该源读取并校验 SHA-256，不自动回退 GitHub。未指定时继续使用官方 GitHub 内核源。用户订阅及其 provider 的下载位置由用户配置决定。
+通过环境变量 `DOMINO_RESOURCE_BASE=https://你的公共资源域名/domino/`，或 `~/.config/domino/downloads.json` 的 `resource_base` 字段指定自定义资源源。指定后，需要下载的内核与 Geo 数据只从该源读取并校验 SHA-256，不自动回退 GitHub。未指定时按默认顺序下载内核。用户订阅及其 provider 的下载位置由用户配置决定。
 
-本地发布工具、资源布局、Homebrew 模板与验收状态见 [交付说明](DELIVERY.md)，每次交付变更见 [变更记录](../CHANGELOG.md)。统一使用三段版本号 `X.Y.Z`，版本与发布授权遵循 [AGENTS.md](../AGENTS.md) 和交付说明；纯分发维护不升软件版本、不重建已发布包。沿用目录规则：版本化 wheel 存于 `dist/`，完整发行产物平铺于 `dist/release/`；更新固定名称清单/Formula 前，将上一份发行产物归档到 `dist/release/history/<旧版本>/`，不覆盖旧版 wheel/runtime。构建清单记录源码摘要、构建时间和产物校验值，不代表字节级可复现构建。PyPI 已发布 `domino-proxy`，可通过 pip / pipx 安装；公共 runtime、Homebrew tap 和签名 APT 源也已上线，当前渠道版本与入口见 [分发指南](DISTRIBUTION.md)。本地构建不会自动发布、同步安装版或重启服务。
+2.0 使用 `make package` 在 `build/packages/` 生成四个平台的原生压缩包及 SHA256SUMS。本地构建不会自动发布、同步安装版或重启服务。
 
 ## 卸载与清理
 
@@ -478,13 +481,7 @@ domino USER@IP uninstall              # 卸载指定电脑，使用当初部署�
 
 仅移除 shell 启动文件中的 `# BEGIN domino proxy` / `# END domino proxy` 区块，以及 Domino 补全标记区块，保留其他内容和文件权限；包括 `.bashrc`、`.zshrc`、登录启动文件与 VS Code 终端接入。符号链接路径、不完整标记及其他用户或程序的同名服务会使卸载停止。自定义缓存位置和旧 robot-clash 安装不在清理范围；保留不含配置的协调锁文件，以免并发操作绕过互斥。
 
-包管理器拥有的 CLI 入口不会删除。完整卸载 pip 安装的本机 Domino，使用安装时的同一 Python 环境：
-
-```bash
-domino uninstall && pip uninstall domino-proxy
-```
-
-pip / pipx / brew / apt 的包卸载流程本身不会执行 Domino 运行时清理。若来自其他渠道，在 `domino uninstall` 后使用对应的包管理器卸载；通过部署或源码安装生成的独立命令入口由 `domino uninstall` 一并移除。CLI 不修改正在运行的父 shell，卸载完成后请重新打开终端或重新 SSH 登录；不自动重启 VS Code 或关闭其他终端。
+包管理器拥有的入口需要用对应包管理器卸载。部署或源码安装生成的独立入口由 `domino uninstall` 移除。卸载完成后请重新打开终端或重新 SSH 登录。
 
 脚本使用 `domino USER@IP uninstall --yes --batch`：`--yes` 明确接受删除，`--batch` 禁止 SSH / sudo 密码询问，目标需要已有认证授权。UI 使用 `/uninstall`，在页内选择预览或进入卸载确认流程。
 
@@ -530,7 +527,7 @@ UI 输入 `/scan` 执行相同扫描，并在操作记录中按相同样式显�
 
 ## 全新设备从零开始
 
-全新设备不需要预先安装 Clash、Mihomo 或代理图形界面，但需要有效的机场订阅或兼容节点配置。本机安装支持 macOS 和使用 systemd 的 Linux；远端部署支持 Linux。macOS 使用当前登录用户的 LaunchAgent；Linux 使用 systemd 和 sudo。两者都需要 Python 3.9+ 和 curl。
+全新设备不需要预先安装 Clash、Mihomo 或代理图形界面，但需要有效的机场订阅或兼容节点配置。本机安装支持 macOS 和使用 systemd 的 Linux；远端部署支持 Linux。macOS 使用当前登录用户的 LaunchAgent；Linux 使用 systemd 和 sudo。
 
 ### 从另一台电脑快速配置空白目标
 
@@ -544,7 +541,7 @@ UI 输入 `/scan` 执行相同扫描，并在操作记录中按相同样式显�
 
 ### 在空白 macOS / Linux 设备本机配置
 
-把本项目复制到设备后，运行安装脚本。脚本在临时 Python 虚拟环境中安装管理依赖，下载并校验内核，生成配置、安装后台服务和 `~/.local/bin/domino`，完成后清理临时环境。仅查看安装帮助使用 `./install.sh -h`，不会下载资源。
+将对应平台的原生包解压，运行 `./install.sh` 下载并校验内核，生成配置、安装后台服务和 `~/.local/bin/domino`。运行 `./install.sh -h` 可查看安装帮助。
 
 ```bash
 # 推荐：先装好环境，再通过隐藏输入添加订阅
@@ -573,11 +570,10 @@ UI 输入 `/scan` 执行相同扫描，并在操作记录中按相同样式显�
 # 没有本机客户端时，也可在 export 后加 --subscription 'https://...'
 ```
 
-将安装包和 `dist/domino-0.15.5-py3-none-any.whl` 复制到目标设备。以下命令只用 Python 标准库展开管理程序，不需要先安装 pip 包或联网下载 Python 依赖：
+将导出的私有包和对应平台的原生 CLI 复制到目标设备，运行以下命令。
 
 ```bash
-python3 -m zipfile -e ./domino-0.15.5-py3-none-any.whl ./domino-bootstrap
-python3 ./domino-bootstrap/domino_install.py --bundle ./device-proxy.tar.gz
+./domino init --bundle ./device-proxy.tar.gz
 ```
 
 离线安装统一通过安装程序完成。离线包包含内核、节点配置和 provider 缓存；安装后仍会验证真实代理出网，因此目标必须能连接配置中的代理节点。包内含节点凭据，应只交给需要使用该配置的人。
@@ -635,7 +631,7 @@ python3 ./domino-bootstrap/domino_install.py --bundle ./device-proxy.tar.gz
 
 远程部署同时协商 Domino CLI 版本（与 Mihomo 内核版本独立）：目标 CLI 较旧时自动更新，版本相同时不重装包，目标较新时保留新版并使用其管理代码兼容本次部署。目标运行目录与命令入口分别检查，完成后实际运行 `~/.local/bin/domino --version` 核验；不会只更新运行目录就宣称命令已更新。
 
-pipx / 用户 venv 的 CLI 在原环境中通过随包上传的 wheel 离线升级，保留入口链接，不从 PyPI 下载包或在线解析依赖。系统包管理器拥有的入口、未知 Python 环境或 CLI 更新失败会明确报告未完成；需要通过原包管理器处理，不覆盖无关文件。普通 `status` 等管理命令不自动升级。
+远程部署使用与目标系统和芯片匹配的原生 CLI。普通管理命令不会自动升级。
 
 固定内核版本、指定源配置或端口：
 
@@ -765,72 +761,16 @@ sudo journalctl -u domino.service -f
 "$HOME/.local/share/domino/mihomo" -v
 ```
 
-验证实际代理出网，自动读取部署端口（包括使用自定义端口的设备）：
+检查本机直连、代理请求、运行模式和节点选择。以下命令通过 CLI 访问本机控制接口，无需手动读取密钥。
 
 ```bash
-MIHOMO_PROXY_PORT=$(python3 -c 'import json,pathlib; print(json.loads((pathlib.Path.home()/".local/share/domino/data/config.json").read_text())["mixed-port"])')
-curl --noproxy '' --proxy "http://127.0.0.1:$MIHOMO_PROXY_PORT" \
-  --fail --silent --show-error --connect-timeout 8 --max-time 25 \
-  https://www.cloudflare.com/cdn-cgi/trace
+domino doctor --url https://www.cloudflare.com/cdn-cgi/trace
+domino status --json
+domino mode
+domino nodes
 ```
 
-输出中 `ip=` 是该次请求的出口 IP，`loc=` 是出口国家或地区代码。该命令显式使用代理端口，不依赖当前终端是否加载代理环境；具体出站路径仍由 Mihomo 分流规则决定。要检查某个应用访问的网站，可把 URL 换成该网站的 HTTPS 地址。
-
-### 在目标电脑上查看模式和当前节点（Mihomo API）
-
-Mihomo 的运行模式和节点选择通过控制 API 查询。先在目标机当前 Bash/Zsh 终端粘贴以下函数；它自动从部署配置读取控制地址和密钥，不把密钥放进命令行参数，也不需要额外安装 `jq`：
-
-```bash
-mihomo_api() {
-  python3 - "$@" <<'PY'
-import json
-import re
-import sys
-import urllib.error
-import urllib.request
-from pathlib import Path
-
-try:
-    config = json.loads((Path.home() / '.local/share/domino/data/config.json').read_text())
-    address = config['external-controller']
-    if not re.fullmatch(r'127\.0\.0\.1:\d+', address):
-        raise ValueError('控制地址必须是目标机回环地址')
-    route = sys.argv[1] if len(sys.argv) > 1 else '/version'
-    if route not in ('/version', '/configs', '/proxies'):
-        raise ValueError('支持的查询：/version、/configs、/proxies')
-    request = urllib.request.Request(
-        'http://' + address + route,
-        headers={'Authorization': 'Bearer ' + config.get('secret', '')})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(request, timeout=5) as response:
-        result = json.load(response)
-    if route == '/proxies':
-        for name, item in result['proxies'].items():
-            if isinstance(item.get('all'), list):
-                print(f"{name} [{item.get('type')}] → {item.get('now')}")
-    elif route == '/configs':
-        print(json.dumps({key: result.get(key) for key in
-                          ('mode', 'mixed-port', 'allow-lan', 'log-level')},
-                         ensure_ascii=False, indent=2))
-    else:
-        print(json.dumps(result, ensure_ascii=False, indent=2))
-except (OSError, ValueError, KeyError) as error:
-    print('查询失败：请检查部署配置、服务状态和控制接口。错误类型：' + type(error).__name__, file=sys.stderr)
-    sys.exit(1)
-PY
-}
-
-# 正在运行的内核版本（也可验证控制接口是否可用）
-mihomo_api /version
-
-# 当前运行模式和端口；mode 通常为 rule / global / direct
-mihomo_api /configs
-
-# 各策略组的当前选择：策略组 [类型] → 当前节点或下层策略组
-mihomo_api /proxies
-```
-
-函数仅在当前终端会话中生效。`/proxies` 会列出包括 `GLOBAL` 在内的全部策略组；`GLOBAL` 的选择用于全局模式，规则模式应看规则实际引用的组。自动策略组和负载均衡组的实际出站还取决于策略及具体连接。
+全局模式使用 GLOBAL 组，规则模式应查看规则引用的策略组。
 
 API 定义参考 [Mihomo 官方 API 文档](https://wiki.metacubex.one/api/)。这里的代理端口和控制接口都只监听目标机 `127.0.0.1`，本机远程查询通过 SSH 完成。部署默认不开启 TUN；应用需要使用代理环境变量或自行配置代理，服务运行不等于目标机所有流量都经过代理。
 
@@ -907,12 +847,12 @@ HTTP/file providers 会连同缓存资源迁移，并改为目标上的相对路
 
 ## 测试与命令入口
 
-频繁开发时按改动范围运行聚焦测试；完整回归和构建流程见 [开发与交付](DELIVERY.md)。
+频繁开发时按改动范围运行聚焦测试；完整回归和构建流程见 [贡献指南](../CONTRIBUTING.md)。
 
 ```bash
-.venv/bin/python -m unittest tests.test_tui
+make test
 ```
 
-测试包含目标地址校验、架构选择、凭据隐藏、provider 迁移、重复部署、失败恢复、首次安装失败清理、回滚、环境幂等性和进程选择范围。测试包含模拟目标、临时真实 Mihomo 进程、临时 Clash API 及相邻配置复制验证，不安装或重启当前设备服务。`scripts/verify_ssh.py` 另使用临时用户级 OpenSSH 进程验证真实 SSH 协议，不修改系统 sshd。
+默认构建原生启动器并运行 Go 测试。完整测试使用独立 CLI、临时 HOME 和指定的 Mihomo 内核。SSH 部署、服务管理、TUN 和桌面代理需要另外在隔离的目标机上验证。
 
 命令入口统一使用 `domino`。新设备请使用 `domino USER@IP deploy`；已有设备的命名升级见上文。

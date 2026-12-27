@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
 """Read-only CI candidate review. A verified development build is not a release."""
+if __package__:
+    from . import native_release
+else:
+    import native_release
+
 import argparse
 import ast
 import hashlib
@@ -8,7 +13,6 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
-import sys
 
 try:
     from scripts import build_distribution, release_channels, verify_artifacts
@@ -77,6 +81,9 @@ def verify_inventory(root):
 
 
 def source_metadata(source):
+    if (source / 'cmd/domino/main.go').is_file():
+        return native_release.version_at(source), 'release'
+
     declarations = {}
     for node in ast.parse((source / 'src/domino_cli.py').read_text()).body:
         if isinstance(node, ast.Assign):
@@ -102,7 +109,8 @@ def review(root, source, *, smoke=False):
     if manifest['version'] != requested or manifest.get('published') is not False:
         raise ValueError('Runtime manifest version or publication state differs')
     from_scripts = manifest.get('source_files', {})
-    if not from_scripts or from_scripts.get('src/domino_cli.py') != digest(source / 'src/domino_cli.py'):
+    entry = 'cmd/domino/main.go' if (source / 'cmd/domino/main.go').is_file() else 'src/domino_cli.py'
+    if not from_scripts or from_scripts.get(entry) != digest(source / entry):
         raise ValueError('Candidate has no matching CLI source manifest')
     for name, checksum in from_scripts.items():
         safe_relative(name)
@@ -178,7 +186,6 @@ def preflight():
 def doctor(directory):
     """Inspect credential-file metadata and public keys without reading secrets."""
     directory = directory.expanduser().resolve()
-    config = directory / 'state.json'
     home = directory / 'gnupg'
     state = {}
     try:

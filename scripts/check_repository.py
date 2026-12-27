@@ -48,6 +48,9 @@ def inspect(root):
     if not (root/'LICENSE').is_file():warnings.append('Project license is not selected; choose it before open-source distribution.')
     for relative in files:
         path=root/relative;name=relative.as_posix()
+        if name == 'pypi-token':
+            errors.append({'path':name,'rule':'private-or-generated-file'})
+            continue
         if path.is_symlink():errors.append({'path':name,'rule':'unexpected-symlink'});continue
         if relative.parts[0] in ['.venv','dist','build','.test-resources'] or relative.suffix in ['.whl','.gz','.deb','.changes','.buildinfo','.pem','.key','.db'] or (relative.name.startswith('.env') and relative.name!='.env.example'):
             errors.append({'path':name,'rule':'private-or-generated-file'});continue
@@ -74,6 +77,9 @@ def inspect(root):
                   and isinstance(node.targets[0],ast.Name) and node.targets[0].id in ['VERSION','CLI_MODULES']}
     for name in declarations['CLI_MODULES']:
         if Path('src') / name not in files:errors.append({'path':'src/' + name,'rule':'module-not-in-public-candidates'})
+    if (root/'cmd/domino/main.go').is_file():
+        version,=re.findall(r'^const version = "(\d+\.\d+\.\d+)"$',(root/'cmd/domino/main.go').read_text(),re.M)
+        declarations['VERSION']=version
     match=re.search(r'(?m)^version\s*=\s*"([^"]+)"',(root/'pyproject.toml').read_text())
     if not match or match[1]!=declarations['VERSION']:errors.append({'rule':'version-mismatch'})
     for workflow in (root/'.github/workflows').glob('*.yml'):

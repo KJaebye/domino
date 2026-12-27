@@ -1,0 +1,32 @@
+Domino  ·  Command overview
+
+  usage: domino [USER@IP] COMMAND [ARGS] [options]
+
+  Common commands
+  domino USER@IP           Deploy proxy access to another computer (same as domino USER@IP deploy)
+  domino ui                Open interactive workspace
+  domino scan              Scan external profiles and Domino-managed proxy profiles
+  domino list              List all Domino-managed proxy profiles
+  domino upgrade           Download and upgrade Domino software
+  domino upgrade mihomo    Upgrade the Mihomo core only
+  domino upgrade geo       Update Geo databases only
+  domino upgrade check     Check the latest stable Domino release
+  domino language en / zh  Show or save the interface language
+  domino catch             Select and capture an external proxy profile
+
+  Nodes and checks
+  domino nodes             Show active-profile nodes and policy groups
+  domino select [NAME]     Select a node by name or keyword
+  domino test [CONFIG]     Test all profiles; specify a profile for per-node results
+
+  Service and proxy
+  domino start             Start Domino and connect system proxies (default port 17897)
+  domino stop              Stop Domino and restore system proxy settings
+  domino status            Show service, system proxy and connectivity
+  domino uninstall         Uninstall runtime, profiles and terminal integration
+  domino shell on          Use Domino in the terminal
+  domino shell off         Restore previous terminal proxy settings
+  domino shell status      Show terminal proxy status
+  domino traffic           Show inline live traffic dashboard
+
+  domino -h                Show complete help; domino COMMAND -h for command options

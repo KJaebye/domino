@@ -2,7 +2,6 @@
 """Optional isolated OpenSSH transport check; no system sshd/service is changed."""
 import getpass
 import json
-import os
 from pathlib import Path
 import shlex
 import shutil

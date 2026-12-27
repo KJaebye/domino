@@ -1652,8 +1652,6 @@ def build_parser(*, advanced_delay_help=False, installing=False, machine_mode=Fa
     def target_options(optional=False, parent=None, include_target=True):
         if parent is None:
             parent = argparse.ArgumentParser(add_help=False)
-        description = (_t('localhost 管理当前用户的本机；USER@IP 或 SSH 别名管理远端；省略时等同 localhost')
-                       if optional else _t('目标 IP、SSH Host 别名或 USER@IP；本机请运行安装程序'))
         if include_target:
             parent.add_argument('target', **({'nargs': '?'} if optional else {}), help=argparse.SUPPRESS)
         parent.add_argument('--user', help=_t('SSH 用户名；省略时使用 SSH 配置'))

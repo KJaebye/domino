@@ -48,28 +48,14 @@ domino catch --source '/path/to/v2rayN/guiConfigs/guiNDB.db'
 
 ### 系统依赖
 
-macOS 需要 Python 3.9+（含 pip 和 venv）、curl；跨设备部署还需要 OpenSSH 客户端。使用普通登录用户运行安装脚本，默认 LaunchAgent 不需要 sudo；显式开启 TUN 时需要管理员授权安装受管理的原生 LaunchDaemon。可通过 python.org 或自己的包管理器安装 Python。
+已构建的 CLI 无需 Python 或 Go 工具链。macOS 使用普通登录用户运行安装脚本，默认 LaunchAgent 无需 sudo。开启 TUN 时需要管理员权限。跨设备部署需要 OpenSSH 客户端。
 
-Ubuntu 22.04 / 24.04 / 26.04 的基础依赖：
+Ubuntu 需要 systemd 和 sudo。GNOME 桌面代理使用 GSettings 和当前用户的 D-Bus 会话。没有桌面会话时，终端应用仍可使用 `domino shell on`。TUN 需要 iproute2 和可用的 `/dev/net/tun`。
 
-```bash
-sudo apt-get update
-sudo apt-get install -y python3 python3-venv python3-pip curl openssh-client sudo git tar
-git clone https://github.com/KJaebye/domino.git
-cd domino
-./install.sh
-```
-
-安装和服务管理使用具备 sudo 权限的普通用户，不直接使用 root。`--batch` 禁止认证提示，要求已有所需权限。
-
-GNOME 桌面代理通过 GSettings 和当前用户 D-Bus 会话设置 HTTP、HTTPS、SOCKS，恢复时保留其他程序后续修改。没有桌面会话时照常运行服务，终端应用使用 `domino shell on`；不写入 `/etc/environment` 或 APT 代理设置。
+在源码目录运行 `make build` 需要 Go 1.19 或更高版本和 Make。运行 `make cross` 可构建全部目标平台的 CLI。
 
 ## 持续验证
 
-CI 固定使用 Ubuntu 22.04、24.04、26.04 和 macOS 15 的 Intel / Apple Silicon runner，避免 `latest` 标签变动。覆盖 Python 3.9 最低兼容版本以及 Ubuntu 自带的主流 Python 版本；Ubuntu ARM64 也有单独任务。
+[Go 验证工作流](../.github/workflows/verify.yml) 配置了 Ubuntu 24.04 与 macOS 15 的 ARM64 和 x86_64 任务。每个任务校验测试内核，执行静态检查、竞态检测和独立 CLI 测试，构建原生压缩包并验证校验和。实际通过范围以当次运行结果为准。
 
-每个任务检查仓库、运行完整回归与临时 Mihomo 集成、构建 wheel/runtime，并在临时 HOME 与源码目录外执行产物冒烟。Ubuntu 还在临时 HOME、新 D-Bus 会话和独立 dconf 数据库中验证真实 GSettings 的应用与恢复，不修改真实桌面。
-
-这些检查不会替代真实桌面的人工验收。发布前还应在可用的 macOS 和 Ubuntu GNOME 设备确认系统设置面板、开关恢复与登录自启；无桌面 Ubuntu 验证 systemd、自启和 shell。以本轮生成的验证报告及 GitHub Actions 结果为准，不将工作流配置本身视为已通过。
-
-当前本机报告位于 `dist/verification.json`、`dist/artifact-verification.json` 和 `dist/repository-verification.json`，不随源码提交。测试核心必须通过 `DOMINO_TEST_CORE` 显式指定；不会默认读取正在使用的安装。
+本机测试方法见[贡献指南](../CONTRIBUTING.md)。隔离环境测试不能替代真实桌面、局域网权限和登录自启验收。

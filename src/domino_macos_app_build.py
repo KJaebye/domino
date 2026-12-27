@@ -168,7 +168,7 @@ def setup_network_app(ctx):
 
 
 def install(ctx, bundle):
-    from domino_macos import LABEL, owned, state, paths, snapshot, stop, start, restore, configure_environment
+    from domino_macos import owned, state
     owned(ctx)
     manifest = json.loads((bundle / 'manifest.json').read_text())
     arch = {'aarch64': 'arm64', 'arm64': 'arm64', 'x86_64': 'amd64'}.get(platform.machine())
@@ -213,7 +213,7 @@ def install(ctx, bundle):
 
 
 def _apply_install(ctx, bundle, manifest, ports, pending, shell_state, preserve_cli, native_app):
-    from domino_macos import LABEL, owned, state, paths, snapshot, stop, start, restore, configure_environment
+    from domino_macos import LABEL, paths, snapshot, stop, start, restore, configure_environment
     import domino_macos_app as native
     import domino_subscriptions
     backup = snapshot(ctx, preserve_cli=True) if preserve_cli else snapshot(ctx)

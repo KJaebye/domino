@@ -5,6 +5,11 @@ Credentials stay in owner-managed text files and a restricted directory outside 
 repository. Never reads repository token files, initializes Domino, creates
 repositories, uploads private keys, or generates production keys.
 """
+if __package__:
+    from . import native_release
+else:
+    import native_release
+
 import argparse
 import ast
 import base64
@@ -100,7 +105,7 @@ def outputs(**values):
                 stream.write(f'{key}={value}\n')
 
 
-def fetch(url, *, missing=False, authenticated=False, limit=32 * 1024 * 1024):
+def fetch(url, *, missing=False, authenticated=False, limit=96 * 1024 * 1024):
     headers = {'User-Agent': 'domino-release', 'Accept': 'application/vnd.github+json' if authenticated else '*/*'}
     github_token = os.environ.get('GH_TOKEN') or os.environ.get('GH_API_TOKEN')
     if authenticated and github_token:
@@ -224,7 +229,7 @@ def checksums(path):
 def pypi_files(work):
     plan = plan_at(work)
     release = work / 'release'
-    expected = {f'domino_proxy-{plan["version"]}-py3-none-any.whl', f'domino_proxy-{plan["version"]}.tar.gz'}
+    expected = {native_release.wheel_name(plan["version"]), f'domino_proxy-{plan["version"]}.tar.gz'}
     sums = checksums(release / 'PYPI-SHA256SUMS')
     if set(sums) != expected:
         raise ValueError('PyPI manifest must contain exactly this version wheel and sdist')
@@ -243,9 +248,12 @@ def prepare(work, source, candidate=None, existing_deb=None):
     actual_sha = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
     if actual_sha != plan['source_sha']:
         raise ValueError('Source checkout differs from release tag')
-    tree = ast.parse((source / 'src/domino_cli.py').read_text())
-    declared = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
-                    and any(isinstance(t, ast.Name) and t.id == 'VERSION' for t in n.targets))
+    if (source / 'cmd/domino/main.go').is_file():
+        declared = native_release.version_at(source)
+    else:
+        tree = ast.parse((source / 'src/domino_cli.py').read_text())
+        declared = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                        and any(isinstance(t, ast.Name) and t.id == 'VERSION' for t in n.targets))
     if declared != requested:
         raise ValueError('Tag and CLI version differ')
     release = work / 'release'
@@ -278,19 +286,19 @@ def prepare(work, source, candidate=None, existing_deb=None):
             recovered['ci_candidate'] = candidate_review
             write_json(work / 'plan.json', recovered)
             return recovered
-        allowed = {f'domino-runtime-{requested}.tar.gz', f'domino_proxy-{requested}-py3-none-any.whl',
+        allowed = {f'domino-runtime-{requested}.tar.gz', native_release.wheel_name(requested),
                    'release.json', 'SHA256SUMS', 'domino.rb', 'domino.rb.in'}
         if {path.name for path in original.iterdir()} - allowed:
             raise ValueError('Unexpected files in candidate release directory')
         shutil.copytree(original, release)
         sdist = f'domino_proxy-{requested}.tar.gz'
         shutil.copyfile(candidate / 'output/dist/pypi' / sdist, release / sdist)
-        names = [f'domino_proxy-{requested}-py3-none-any.whl', sdist]
+        names = [native_release.wheel_name(requested), sdist]
         (release / 'PYPI-SHA256SUMS').write_text(''.join(
             hashlib.sha256((release / name).read_bytes()).hexdigest() + '  ' + name + '\n' for name in names))
     elif plan['existing_release']:
         release.mkdir()
-        allowed = {f'domino-runtime-{requested}.tar.gz', f'domino_proxy-{requested}-py3-none-any.whl',
+        allowed = {f'domino-runtime-{requested}.tar.gz', native_release.wheel_name(requested),
                    f'domino_proxy-{requested}.tar.gz', 'release.json', 'SHA256SUMS', 'PYPI-SHA256SUMS',
                    'domino.rb', 'domino.rb.in'}
         for asset in plan['assets']:
@@ -304,7 +312,7 @@ def prepare(work, source, candidate=None, existing_deb=None):
     else:
         subprocess.run([sys.executable, str(source / 'scripts/build_release.py'), '--output', str(release.resolve())], check=True)
         subprocess.run([sys.executable, '-m', 'build', '--sdist', '--outdir', str(release.resolve()), str(source)], check=True)
-        names = [f'domino_proxy-{requested}-py3-none-any.whl', f'domino_proxy-{requested}.tar.gz']
+        names = [native_release.wheel_name(requested), f'domino_proxy-{requested}.tar.gz']
         (release / 'PYPI-SHA256SUMS').write_text(''.join(
             hashlib.sha256((release / name).read_bytes()).hexdigest() + '  ' + name + '\n' for name in names))
     # Original source and all package bytes, including the sdist, remain fixed on retries.

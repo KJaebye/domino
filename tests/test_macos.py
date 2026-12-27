@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import domino_macos as mac
+import domino_macos_app_build as build
 import domino_macos_app as native
 import install_domino as common
 import domino_cli as tool
@@ -99,7 +100,6 @@ class MacTests(unittest.TestCase):
                                    managed_block=common.managed_block, owned_cli=lambda _: True,
                                    is_package_cli=common.is_package_cli,
                                    install_cli=Mock(), prepare_custom_rules=Mock(), run=Mock(), controller=Mock(return_value=b'{"version":"test"}'),
-                                   configure_cli_path=common.configure_cli_path,
                                    configure_shell_environment=common.configure_shell_environment,
                                    prepare_shell_policy=common.prepare_shell_policy,
                                    install_shell_policy=common.install_shell_policy,
@@ -139,8 +139,8 @@ class MacTests(unittest.TestCase):
         def stop(home): self.active = False
         with patch.object(mac, 'state', side_effect=lambda _: (self.active, mac.paths(self.home)[0].exists())), \
                 patch.object(mac, 'start', side_effect=start), patch.object(mac, 'stop', side_effect=stop), \
-                patch.object(mac.platform, 'machine', return_value='arm64'), \
-                patch.object(mac.socket, 'socket') as socket, redirect_stdout(io.StringIO()):
+                patch.object(build.platform, 'machine', return_value='arm64'), \
+                patch.object(build.socket, 'socket') as socket, redirect_stdout(io.StringIO()):
             socket.return_value.__enter__.return_value.connect_ex.return_value = 1
             mac.install(self.ctx, self.bundle)
 

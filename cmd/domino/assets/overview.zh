@@ -1,0 +1,32 @@
+Domino  ·  命令概览
+
+  usage: domino [USER@IP] COMMAND [ARGS] [options]
+
+  常用入口
+  domino USER@IP           将代理部署到指定电脑（等同 domino USER@IP deploy）
+  domino ui                打开交互控制台
+  domino scan              扫描外部代理配置和 Domino 管理的代理配置
+  domino list              查看 Domino 管理的所有代理配置
+  domino upgrade           下载并升级 Domino 软件
+  domino upgrade mihomo    单独升级 Mihomo 内核
+  domino upgrade geo       单独更新 Geo 数据库
+  domino upgrade check     检查 Domino 最新正式版
+  domino language en / zh  查看或保存界面语言
+  domino catch             选择并捕获外部代理配置
+
+  节点与检测
+  domino nodes             查看当前配置的节点和策略组
+  domino select [NAME]     选择节点；可输入名称或关键词
+  domino test [CONFIG]     检测全部配置；指定配置查看各节点结果
+
+  服务与代理
+  domino start             开启 Domino，接通系统代理（默认端口 17897）
+  domino stop              关闭 Domino，恢复系统代理设置
+  domino status            查看服务、系统代理和出网状态
+  domino uninstall         卸载运行环境，清理配置和终端接入
+  domino shell on          终端使用 Domino 代理
+  domino shell off         恢复终端原代理设置
+  domino shell status      查看终端代理状态
+  domino traffic           查看内嵌动态流量面板
+
+  domino -h                查看完整帮助；domino COMMAND -h 查看命令参数
