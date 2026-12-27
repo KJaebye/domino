@@ -343,3 +343,54 @@ func TestWorkspaceTerminalPresentation(t *testing.T) {
 		}
 	}
 }
+
+func TestShellStatusReload(t *testing.T) {
+	c := isolatedCLI(t)
+	a := newApp(c.home)
+	bin := filepath.Join(filepath.Dir(a.data), "cli/domino")
+	if err := os.MkdirAll(filepath.Dir(bin), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(c.path, bin); err != nil {
+		t.Fatal(err)
+	}
+	loader, err := assets.ReadFile("assets/proxy.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = save(filepath.Join(a.prefs, "proxy.env"), loader); err != nil {
+		t.Fatal(err)
+	}
+	for _, sh := range []string{"/bin/zsh", "/bin/bash"} {
+		if _, err := os.Stat(sh); err != nil {
+			continue
+		}
+		t.Run(filepath.Base(sh), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, sh, "-ic", `
+command domino shell status
+echo prompt
+. "$HOME/.config/domino/proxy.env"
+domino shell status
+echo prompt
+DOMINO_SHELL_MODE=manual
+domino --lang zh shell status
+`)
+			cmd.Env = []string{"HOME=" + c.home, "TERM=xterm", "PATH=" + filepath.Dir(bin), "NO_COLOR=1", "DOMINO_LANG=en", "DOMINO_NO_UPDATE_CHECK=1"}
+			_, _, master := startTerminal(t, cmd)
+			data, _ := io.ReadAll(master)
+			master.Close()
+			if err := cmd.Wait(); err != nil {
+				t.Fatal(err)
+			}
+			s := strings.ReplaceAll(string(data), "\r", "")
+			if strings.Count(s, "source ~/.config/domino/proxy.env") != 1 || !strings.Contains(s, "  Current terminal  Using original proxy settings\n\n") || !strings.Contains(s, "  当前终端  手动模式\n\n") || strings.Contains(s, "\n\n\n") {
+				t.Fatalf("shell status layout %q", s)
+			}
+		})
+	}
+	if out := string(c.invoke("auto\x00unavailable\x00", 0, "shell-summary")); !strings.Contains(out, "source ~/.config/domino/proxy.env") {
+		t.Fatal(out)
+	}
+}

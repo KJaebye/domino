@@ -33,12 +33,13 @@ const version = "2.0.0-dev"
 var errUsage = errors.New("invalid command or arguments; see domino --help")
 
 type app struct {
-	home, data, prefs string
-	zh                bool
-	lockHeld          bool
-	machine           bool
-	verbose           bool
-	view              *workspaceView
+	home, data, prefs   string
+	zh                  bool
+	lockHeld            bool
+	machine             bool
+	verbose             bool
+	shellSummaryPending bool
+	view                *workspaceView
 }
 
 func newApp(home string) *app {
@@ -386,7 +387,7 @@ func main() {
 				fmt.Println()
 			}
 			err = a.run(args)
-			if spaced && err == nil {
+			if spaced && err == nil && !a.shellSummaryPending {
 				fmt.Println()
 			}
 		}

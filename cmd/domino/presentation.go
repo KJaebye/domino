@@ -288,7 +288,9 @@ func humanTable(headers []string, rows [][]string) {
 	}
 }
 func humanRows(rows ...[2]string) {
-	width := 0
+	humanRowsWidth(0, rows...)
+}
+func humanRowsWidth(width int, rows ...[2]string) {
 	for _, row := range rows {
 		if n := textWidth(row[0]); n > width {
 			width = n

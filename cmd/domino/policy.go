@@ -98,7 +98,11 @@ func (a *app) shellPolicy(action string, machine bool) error {
 	}
 	humanHeader(a.tr("Terminal proxy", "终端代理"), summaryText, tone)
 	if enabled && port > 0 {
-		humanRows([2]string{a.tr("Proxy address", "代理地址"), fmt.Sprintf("http://127.0.0.1:%d", port)})
+		humanRowsWidth(textWidth(a.tr("Current terminal", "当前终端")), [2]string{a.tr("Proxy address", "代理地址"), fmt.Sprintf("http://127.0.0.1:%d", port)})
+	}
+	a.shellSummaryPending = a.view == nil && os.Getenv("_DOMINO_PARENT_SYNC") == "v2"
+	if available && a.view == nil && !a.shellSummaryPending && terminalSpacing(nil) {
+		fmt.Println("  " + style(a.tr("Reload terminal integration with", "请重新加载终端集成"), "33") + "  source ~/.config/domino/proxy.env")
 	}
 	if !available {
 		humanRows([2]string{a.tr("Terminal integration", "终端接入"), a.tr("Full integration not detected; load ~/.config/domino/proxy.env after installation", "未检测到完整接入，安装后请加载 ~/.config/domino/proxy.env")})

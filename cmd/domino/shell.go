@@ -58,7 +58,13 @@ func (a *app) syncShell(summary bool) error {
 		if parts[0] == "manual" {
 			text = a.tr("Manual mode", "手动模式")
 		}
-		fmt.Println(a.tr("Current terminal", "当前终端"), clean(text))
+		if text == "" || text == "unavailable" {
+			text = a.tr("Could not verify. Run source ~/.config/domino/proxy.env", "无法确认，请执行 source ~/.config/domino/proxy.env")
+		}
+		humanRows([2]string{a.tr("Current terminal", "当前终端"), text})
+		if terminalSpacing(nil) {
+			fmt.Println()
+		}
 		return nil
 	}
 	if len(parts) != 38 || parts[0] != "domino-shell-v1" || parts[37] != "" {
