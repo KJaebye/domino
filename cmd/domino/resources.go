@@ -2,15 +2,13 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
-	"fmt"
+
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 )
 
 var geoNames = []string{"Country.mmdb", "geoip.metadb", "geoip.dat", "geosite.dat", "ASN.mmdb"}
@@ -91,18 +89,24 @@ func resourceRoots(dir string, online bool, settings ...options) []string {
 	return dirs
 }
 func (a *app) copyGeo(profile object, root, dir string, online bool, settings ...options) error {
+	return a.copyGeoWithCache(profile, root, dir, online, "", settings...)
+}
+func (a *app) copyGeoWithCache(profile object, root, dir string, online bool, cache string, settings ...options) error {
 	needed := geoRequirements(profile, root)
 	roots := append(resourceRoots(dir, online, settings...), a.data)
+	if cache != "" {
+		roots = append(roots, cache)
+	}
 	base, err := a.resourceBase()
 	if err != nil {
 		return err
 	}
+	proxy := ""
+	if len(settings) > 0 {
+		proxy = settings[0]["local-proxy"]
+	}
 	if base != "" {
-		proxy := ""
-		if len(settings) > 0 {
-			proxy = settings[0]["local-proxy"]
-		}
-		return mirrorGeo(profile, needed, roots, root, base+"geo/", proxy)
+		profile["geox-url"] = object{"geoip": base + "geo/geoip.dat", "mmdb": base + "geo/Country.mmdb", "geosite": base + "geo/geosite.dat", "asn": base + "geo/ASN.mmdb"}
 	}
 	// Older Banyan subscriptions can contain Geo rules without download
 	// locations. Keep explicit subscription choices, including partial maps.
@@ -121,19 +125,28 @@ func (a *app) copyGeo(profile object, root, dir string, online bool, settings ..
 			}
 		}
 	}
+	missing := map[string]bool{}
 	for _, name := range geoNames {
 		if !needed[name] {
 			continue
 		}
 		path, e := resourcePath(roots, name)
+		if os.IsNotExist(e) {
+			missing[name] = true
+			continue
+		}
 		if e != nil {
-			return fmt.Errorf("missing Geo database %s; specify --resource-dir", name)
+			return e
 		}
 		if e = copyFile(path, filepath.Join(root, name), 0600); e != nil {
 			return e
 		}
 	}
-	return nil
+	files, err := fetchGeo(base, proxy, root, missing)
+	if err != nil {
+		return err
+	}
+	return files.write()
 }
 
 var unsafeResource = errors.New("invalid local profile resource path")
@@ -203,54 +216,4 @@ func allowedCoreURL(raw, base, tag, name string) bool {
 		return raw == "https://github.com/MetaCubeX/mihomo/releases/download/"+tag+"/"+name
 	}
 	return validResourceURL(raw) && strings.HasPrefix(raw, base+"mihomo/")
-}
-func mirrorGeo(profile object, needed map[string]bool, roots []string, root, base, proxy string) error {
-	profile["geox-url"] = map[string]any{"geoip": base + "geoip.dat", "mmdb": base + "Country.mmdb", "geosite": base + "geosite.dat", "asn": base + "ASN.mmdb"}
-	if len(needed) == 0 {
-		return nil
-	}
-	b, _, e := downloadVia(base+"index.json", proxy, 45*time.Second)
-	if e != nil {
-		return e
-	}
-	var index struct {
-		Schema int `json:"schema_version"`
-		Files  map[string]struct{ SHA256 string }
-	}
-	if json.Unmarshal(b, &index) != nil || index.Schema != 1 || index.Files == nil {
-		return errors.New("invalid Geo resource index")
-	}
-	for _, name := range geoNames {
-		if !needed[name] {
-			continue
-		}
-		expected := index.Files[name].SHA256
-		if len(expected) != 64 || strings.Trim(expected, "0123456789abcdef") != "" {
-			return errors.New("missing Geo resource digest")
-		}
-		dst := filepath.Join(root, name)
-		if path, e := resourcePath(roots, name); e == nil {
-			if sum, e := fileHash(path); e == nil && sum == expected {
-				if e = copyFile(path, dst, 0600); e != nil {
-					return e
-				}
-				if sum, e = fileHash(dst); e == nil && sum == expected {
-					continue
-				}
-				os.Remove(dst)
-				return errors.New("Geo resource changed while copying")
-			}
-		}
-		data, _, e := downloadLimited(base+name, proxy, 3*time.Minute, 128<<20)
-		if e != nil {
-			return e
-		}
-		if digest(data) != expected {
-			return errors.New("Geo resource digest mismatch")
-		}
-		if e = save(dst, data); e != nil {
-			return e
-		}
-	}
-	return nil
 }

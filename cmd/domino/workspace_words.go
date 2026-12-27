@@ -77,6 +77,8 @@ func (a *app) completeWorkspace(line string, pos int, key rune) (string, int, bo
 		if len(words) == 2 {
 			var extras string
 			switch words[0] {
+			case "upgrade":
+				extras = "check mihomo geo auto"
 			case "mode":
 				extras = "rule global direct"
 			case "connections":

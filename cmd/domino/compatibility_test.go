@@ -102,6 +102,13 @@ func TestResourceRootsAndGeo(t *testing.T) {
 		t.Fatal("wrong Geo directory priority")
 	}
 	profile["geodata-mode"] = true
+	// A private mirror missing geoip.dat must not leak to public sources.
+	unavailable := httptest.NewTLSServer(http.NotFoundHandler())
+	defer unavailable.Close()
+	prior := http.DefaultTransport
+	http.DefaultTransport = unavailable.Client().Transport
+	defer func() { http.DefaultTransport = prior }()
+	t.Setenv("DOMINO_RESOURCE_BASE", unavailable.URL)
 	if a.copyGeo(profile, dest, dir, false, opts) == nil {
 		t.Fatal("missing geoip.dat accepted")
 	}

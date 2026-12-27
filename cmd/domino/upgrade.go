@@ -53,6 +53,9 @@ func (a *app) autoUpgrade() (bool, error) {
 	return flag == "true", nil
 }
 func (a *app) upgrade(args []string) error {
+	if len(args) == 1 && (args[0] == "geo" || args[0] == "mihomo") {
+		return a.upgradeResource(args[0])
+	}
 	if len(args) > 0 && args[0] == "auto" {
 		path := filepath.Join(a.prefs, "upgrade.json")
 		auto, err := a.autoUpgrade()

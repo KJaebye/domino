@@ -12,7 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -146,8 +146,16 @@ func copyFile(src, dst string, mode os.FileMode) error {
 	return os.Chmod(dst, mode)
 }
 func checkArch(path, system, arch string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return checkCoreArch(f, system, arch)
+}
+func checkCoreArch(reader io.ReaderAt, system, arch string) error {
 	if system == "darwin" {
-		m, err := macho.Open(path)
+		m, err := macho.NewFile(reader)
 		if err != nil {
 			return err
 		}
@@ -156,7 +164,7 @@ func checkArch(path, system, arch string) error {
 			return nil
 		}
 	} else if system == "linux" {
-		f, err := elf.Open(path)
+		f, err := elf.NewFile(reader)
 		if err != nil {
 			return err
 		}
@@ -222,40 +230,93 @@ func (a *app) obtainCore(opts options, dst, system, arch string) error {
 		}
 		return copyFile(source, dst, 0700)
 	}
-	api := "https://api.github.com/repos/MetaCubeX/mihomo/releases/"
-	tag := opts["mihomo-version"]
-	stable := regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
-	if tag == "" || tag == "latest" {
-		api += "latest"
-	} else if stable.MatchString(tag) {
-		api += "tags/" + tag
-	} else {
-		return errors.New("invalid core version")
-	}
 	base, err := a.resourceBase()
 	if err != nil {
 		return err
 	}
-	if base != "" {
-		if tag == "" {
-			tag = "latest"
-		}
-		api = base + "mihomo/" + tag + ".json"
-	}
-	body, _, err := downloadVia(api, opts["local-proxy"], 45*time.Second)
+	raw, err := fetchCore(base, opts["mihomo-version"], system, arch, opts["local-proxy"], downloadWithRoute)
 	if err != nil {
 		return err
 	}
+	if err = save(dst, raw); err != nil {
+		return err
+	}
+	return os.Chmod(dst, 0700)
+}
+
+const coreMirror = "https://downloads.oetree.cc/"
+
+var stableCoreTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
+
+type coreFetch func(string, downloadRoute, time.Duration, int64) ([]byte, http.Header, error)
+
+func fetchCore(base, tag, system, arch, proxy string, fetch coreFetch) ([]byte, error) {
+	return (&coreUpdate{}).download(base, tag, system, arch, proxy, fetch)
+}
+
+type coreUpdate struct{ installed, target string }
+
+func (u *coreUpdate) download(base, tag, system, arch, proxy string, fetch coreFetch) ([]byte, error) {
+	if tag == "" {
+		tag = "latest"
+	}
+	if tag != "latest" && !stableCoreTag.MatchString(tag) {
+		return nil, errors.New("invalid core version")
+	}
+	mirror := base
+	if mirror == "" {
+		mirror = coreMirror
+	}
+	var mirrorErr error
+	for _, route := range mirrorRoutes(mirror, proxy) {
+		raw, err := u.coreFrom(mirror, tag, system, arch, route, fetch)
+		if err == nil {
+			return raw, nil
+		}
+		mirrorErr = err
+	}
+	// Explicit resource directories may be private. Never bypass them.
+	if base != "" {
+		return nil, mirrorErr
+	}
+	raw, err := u.coreFrom("", tag, system, arch, downloadRoute{proxy: proxy}, fetch)
+	if err != nil {
+		return nil, fmt.Errorf("Mihomo mirror: %v; GitHub: %w", mirrorErr, err)
+	}
+	return raw, nil
+}
+
+func (u *coreUpdate) coreFrom(base, tag, system, arch string, route downloadRoute, fetch coreFetch) ([]byte, error) {
+	api := base + "mihomo/" + tag + ".json"
+	timeout := 45 * time.Second
+	if base == "" {
+		api = "https://api.github.com/repos/MetaCubeX/mihomo/releases/"
+		if tag == "latest" {
+			api += "latest"
+		} else {
+			api += "tags/" + tag
+		}
+	} else if base == coreMirror {
+		timeout = 8 * time.Second
+	}
+	body, _, err := fetch(api, route, timeout, 4<<20)
+	if err != nil {
+		return nil, err
+	}
 	var release struct {
-		Tag        string `json:"tag_name"`
-		Prerelease bool
-		Assets     []struct {
+		Tag               string `json:"tag_name"`
+		Draft, Prerelease bool
+		Assets            []struct {
 			Name, Digest string
 			URL          string `json:"browser_download_url"`
 		}
 	}
-	if json.Unmarshal(body, &release) != nil || release.Prerelease || !stable.MatchString(release.Tag) || stable.MatchString(tag) && tag != release.Tag {
-		return errors.New("invalid Mihomo release")
+	if json.Unmarshal(body, &release) != nil || release.Draft || release.Prerelease || !stableCoreTag.MatchString(release.Tag) || stableCoreTag.MatchString(tag) && tag != release.Tag {
+		return nil, errors.New("invalid Mihomo release")
+	}
+	u.target = release.Tag
+	if u.installed != "" && !newer(release.Tag, u.installed) {
+		return nil, nil
 	}
 	suffix := arch
 	if suffix == "amd64" {
@@ -266,31 +327,34 @@ func (a *app) obtainCore(opts options, dst, system, arch string) error {
 		if asset.Name != name || !allowedCoreURL(asset.URL, base, release.Tag, name) {
 			continue
 		}
-		compressed, _, err := downloadLimited(asset.URL, opts["local-proxy"], 3*time.Minute, 128<<20)
+		if base == coreMirror && asset.URL != base+"mihomo/"+release.Tag+"/"+system+"-"+arch+".gz" {
+			continue
+		}
+		compressed, _, err := fetch(asset.URL, route, 3*time.Minute, 128<<20)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if "sha256:"+digest(compressed) != asset.Digest {
-			return errors.New("core digest mismatch")
+			return nil, errors.New("core digest mismatch")
 		}
 		gz, err := gzip.NewReader(bytes.NewReader(compressed))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		defer gz.Close()
-		raw, err := io.ReadAll(io.LimitReader(gz, 256<<20))
+		raw, err := io.ReadAll(io.LimitReader(gz, (256<<20)+1))
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if err = save(dst, raw); err != nil {
-			return err
+		if len(raw) > 256<<20 {
+			return nil, errors.New("oversized Mihomo binary")
 		}
-		if err = checkArch(dst, system, arch); err != nil {
-			return err
+		if err = checkCoreArch(bytes.NewReader(raw), system, arch); err != nil {
+			return nil, err
 		}
-		return os.Chmod(dst, 0700)
+		return raw, nil
 	}
-	return errors.New("no matching core release")
+	return nil, errors.New("no matching core release")
 }
 
 const sourceFlags = "no-shell-env batch yes verbose vscode restart-vscode"

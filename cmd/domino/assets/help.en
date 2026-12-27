@@ -6,8 +6,7 @@ over SSH.
 positional arguments:
   COMMAND
     language (lang)  Show or save the interface language
-    upgrade          Check or upgrade Domino software; update manages profile
-                     subscriptions
+    upgrade          Upgrade Domino, or specify mihomo or geo separately
     catch            Select and capture an external proxy profile
     deploy           Deploy a proxy to another computer
     plan             Inspect target and source without changing the device

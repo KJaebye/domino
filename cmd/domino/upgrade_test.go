@@ -119,7 +119,7 @@ func TestUpgradeCLI(t *testing.T) {
 		}
 	}
 	a := newApp(c.home)
-	for args, want := range map[string]string{"upgrade ": "auto check", "upgrade auto ": "off on status"} {
+	for args, want := range map[string]string{"upgrade ": "auto check geo mihomo", "upgrade geo ": "", "upgrade mihomo ": "", "upgrade auto ": "off on status"} {
 		_, got := a.complete(strings.Split(args, " "))
 		if strings.Join(got, " ") != want {
 			t.Fatalf("%s: %v", args, got)

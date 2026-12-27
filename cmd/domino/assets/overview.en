@@ -8,6 +8,8 @@ Domino  ·  Command overview
   domino scan              Scan external profiles and Domino-managed proxy profiles
   domino list              List all Domino-managed proxy profiles
   domino upgrade           Download and upgrade Domino software
+  domino upgrade mihomo    Upgrade the Mihomo core only
+  domino upgrade geo       Update Geo databases only
   domino upgrade check     Check the latest stable Domino release
   domino language en / zh  Show or save the interface language
   domino catch             Select and capture an external proxy profile

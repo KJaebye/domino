@@ -22,7 +22,9 @@ domino user@192.168.1.10 deploy    # 将翻墙能力复制到指定电脑
 
 ```bash
 domino upgrade check       # 手动检查正式最新版
-domino upgrade             # 按原安装渠道下载并升级软件
+domino upgrade             # 仅升级 Domino 管理程序
+domino upgrade mihomo      # 仅升级 Mihomo 内核
+domino upgrade geo         # 仅更新已安装或当前规则需要的 Geo 数据库
 domino upgrade auto on     # 运行 domino 时，发现新版后自动升级
 domino upgrade auto off    # 恢复为仅检查和提示
 domino upgrade auto status # 查看自动升级偏好
@@ -30,7 +32,9 @@ domino upgrade auto status # 查看自动升级偏好
 
 `domino update NAME` 更新配置订阅。软件升级支持可识别的 APT 和 Homebrew 安装。源码和独立压缩包请通过原安装方式更新。升级后读回版本，不自动重启服务或切换订阅。
 
-自动升级默认关闭，偏好保存在权限受限的 `~/.config/domino/upgrade.json`；它在运行不带参数的 `domino` 时触发，不安装定时任务。APT 自动升级使用非交互 sudo，无可用权限时报告失败，需手动运行 `domino upgrade`；不会弹出后台密码询问。设置 `DOMINO_NO_UPDATE_CHECK=1` 可跳过首页自动检查与自动升级，显式 `domino upgrade check` 仍会联网查询。
+内核和 Geo 独立管理。交互界面使用 `/upgrade mihomo`、`/upgrade geo`，也可以输入 `/upgrade` 选择。内核更新比较稳定版号，不降级。Geo 更新比较 SHA-256，仅下载内容变化或缺失的文件。两者都会先用当前配置验证，不自动重启服务。要立即生效可运行 `domino restart`。macOS 使用 TUN 时需要先关闭 TUN，更新后再开启，让受保护的内核及数据库同步。
+
+自动升级仅适用于 Domino 管理程序，默认关闭，偏好保存在权限受限的 `~/.config/domino/upgrade.json`；它在运行不带参数的 `domino` 时触发，不安装定时任务。APT 自动升级使用非交互 sudo，无可用权限时报告失败，需手动运行 `domino upgrade`；不会弹出后台密码询问。设置 `DOMINO_NO_UPDATE_CHECK=1` 可跳过首页自动检查与自动升级，显式 `domino upgrade check` 仍会联网查询。
 
 ## TUN 接入
 
@@ -140,7 +144,7 @@ domino catch --source '/path/to/config.yaml' --resource-dir '/path/to/shared'
 domino export --arch arm64 --source '/path/to/config.yaml' --resource-dir '/path/to/shared' --output ./device-proxy.tar.gz
 ```
 
-找到的 provider、证书、私钥和 Geo 数据库会复制到 Domino 私有快照及运行资源目录，改写为包内引用；删除源目录后仍可独立使用。文件缺失时给出资源类型及补充目录的提示；必需 Geo 数据缺失会在内核校验前明确失败。在线订阅不读取其引用的本机 provider/证书文件。资源复制不修改来源文件；全部所选配置完成捕获后，再按上述规则启用 Domino。
+找到的 provider、证书、私钥和 Geo 数据库会复制到 Domino 私有快照及运行资源目录，改写为包内引用；删除源目录后仍可独立使用。文件缺失时给出资源类型及补充目录的提示；必需 Geo 数据缺失时，自动按需下载并校验 SHA-256，下载或验证失败时停止应用新配置。在线订阅不读取其引用的本机 provider/证书文件。资源复制不修改来源文件；全部所选配置完成捕获后，再按上述规则启用 Domino。
 
 按可携带配置内容及依赖资源摘要去重，忽略客户端端口、控制密钥等运行设置。相同内容无论文件名或来源是否不同，以及是否已经登记为在线订阅，均跳过，不创建新配置或缓存版本。内容变化时可更新同一来源的非当前快照并保留用户命名；若对应快照正在使用，另存为新快照，保留当前配置和原缓存版本。不会从外部客户端索引借用在线订阅地址。
 
@@ -187,7 +191,7 @@ TUI 对应 `/list`、`/add`、`/switch`、`/update`、`/rename`、`/remove`、`/
 
 安装、跨设备部署和 `export` 默认使用代理端口 `17897`、API 端口 `19091`，无需填写端口参数。没有订阅时会显示“待添加订阅”：后台服务和控制接口已经就绪，基础配置拒绝代理流量，尚不具备代理出网能力。普通本机初始化默认关闭系统代理和终端代理策略；远程部署完成后自动接通目标机支持的桌面系统代理，终端代理策略保持独立；安装 shell 加载器并不代表开启代理，重装和迁移的策略保留规则见下文。配置好订阅后，可用 `domino start` 开启 Domino 并接通系统代理，终端代理独立用 `domino shell on`。安装成功后运行 `~/.local/bin/domino ui` 进入持续交互工作台；`~/.local/bin` 已在 PATH 中时可直接使用 `domino ui`。
 
-重复运行安装程序时保留已有配置作为来源，优先复用已安装版本对应的内核压缩包缓存，并按照安装记录中的 SHA-256 重新校验。缓存缺失或校验失败、首次安装、显式指定 `--mihomo-version` 时仍查询官方版本信息。下载错误会区分订阅、provider、GitHub 版本信息和内核安装包。重新安装会重启服务；日常更新订阅使用 `domino update "名称"`。
+Go 版优先使用 `--core` 指定的文件。未指定版本时，优先复用本机已有且平台、架构匹配的内核。首次下载或指定 `--mihomo-version` 时，默认直连[新加坡镜像](https://downloads.oetree.cc/mihomo/latest.json)获取版本索引和内核包。直连下载或校验失败后，用 `--local-proxy` 指定的代理重试。未指定时沿用终端 HTTPS 代理及 `NO_PROXY` 设置。没有适用的代理或重试失败时，改从 GitHub 官方发布页重新获取版本信息和安装包。镜像每天同步最近三个稳定版，指定版本不会自动改成最新版。下载后校验 SHA-256、压缩格式和目标架构。重新安装会重启服务；日常更新订阅使用 `domino update "名称"`。
 
 ```bash
 domino ui
@@ -357,7 +361,7 @@ Domino 将两层分开保存：
 
 `configs add` 和 `configs set-url` 也接受 `--url 'https://...'`，便于脚本使用；交互使用建议省略，避免地址进入 shell 历史。地址和配置保存于当前用户权限受限的 `~/.config/domino/subscriptions/`，列表只显示来源主机，不显示路径或密钥。每台设备独立保存自己的订阅目录；部署当前配置不会顺带复制全部订阅地址。
 
-更新复用本机已安装的 Mihomo，不下载或升级内核，不修改系统代理或 shell 环境。先下载 provider 等资源并由内核校验；应用时保留代理/控制端口、控制密钥、当前模式和日志级别，同名且仍有效的手动节点选择会保留，各订阅也保存自己的选择。切换和当前订阅更新在配置校验、内核加载及节点选择恢复成功后直接生效，不检查出网，也不会因节点不可用或测试网站不可达而回滚；配置校验、加载或提交失败仍恢复原配置和运行时选择。切换成功只表示配置已应用，实际 HTTPS 出网请另用 `domino status` 检查。切换/应用需要 Domino 服务正在运行，必要时先执行 `domino start`。切换可能使部分连接重新建立。
+更新订阅不会升级已有 Mihomo，也不修改系统代理或 shell 环境。已安装的运行环境缺少内核时自动补齐。按新规则检查本地 Geo 文件，优先复用运行目录和该订阅的缓存，齐全时不请求 Geo 索引。缺少的文件按需下载，默认直连自有镜像，失败后尝试可用代理，最后从 GitHub 获取对应文件和摘要。显式资源源保持独立。先下载 provider 等资源并由内核校验；应用时保留代理/控制端口、控制密钥、当前模式和日志级别，同名且仍有效的手动节点选择会保留，各订阅也保存自己的选择。切换和当前订阅更新在配置校验、内核加载及节点选择恢复成功后直接生效，不检查出网，也不会因节点不可用或测试网站不可达而回滚；配置校验、加载或提交失败仍恢复原配置和运行时选择。切换成功只表示配置已应用，实际 HTTPS 出网请另用 `domino status` 检查。切换/应用需要 Domino 服务正在运行，必要时先执行 `domino start`。切换可能使部分连接重新建立。
 
 安装时也可通过 `./install.sh --subscription 'https://...' --name '主力机场'` 直接提供订阅，安装成功后会关联当前配置；省略 `--name` 时沿用已有名称或使用主机名。通常建议安装后通过隐藏输入的 `configs add` 添加地址。旧版本复制进来的配置没有完整订阅地址，可先另存为快照，再手动添加订阅。快照可以切换，但没有地址时不能在线更新。
 
@@ -461,7 +465,7 @@ make build
 
 `./install.sh` 安装管理程序、内核、基础配置及后台服务。Linux 初始化需要普通用户的 sudo 权限。只读扫描、导出和部署已有兼容配置无需先安装本机服务。
 
-通过环境变量 `DOMINO_RESOURCE_BASE=https://你的公共资源域名/domino/`，或 `~/.config/domino/downloads.json` 的 `resource_base` 字段指定直连资源源。指定后，内核元数据、二进制与所需 Geo 数据从该源读取并校验 SHA-256，不自动回退 GitHub。未指定时继续使用官方 GitHub 内核源。用户订阅及其 provider 的下载位置由用户配置决定。
+通过环境变量 `DOMINO_RESOURCE_BASE=https://你的公共资源域名/domino/`，或 `~/.config/domino/downloads.json` 的 `resource_base` 字段指定自定义资源源。指定后，需要下载的内核与 Geo 数据只从该源读取并校验 SHA-256，不自动回退 GitHub。未指定时按默认顺序下载内核。用户订阅及其 provider 的下载位置由用户配置决定。
 
 2.0 使用 `make package` 在 `build/packages/` 生成四个平台的原生压缩包及 SHA256SUMS。本地构建不会自动发布、同步安装版或重启服务。
 

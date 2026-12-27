@@ -150,6 +150,9 @@ func (a *app) complete(words []string) (string, []string) {
 	case len(g.Commands) > 0:
 		choices = names(g.Commands)
 	default:
+		if command == "upgrade" && count == 1 && previous[len(previous)-1] != "auto" {
+			return "values", nil
+		}
 		if count < len(g.Positionals) {
 			choices = g.Positionals[count]
 		}

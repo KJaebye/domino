@@ -63,6 +63,8 @@
       "positionals": [
         [
           "check",
+          "mihomo",
+          "geo",
           "auto"
         ],
         [

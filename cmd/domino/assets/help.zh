@@ -5,7 +5,7 @@ usage: domino [USER@IP] COMMAND [ARGS] [options]
 positional arguments:
   COMMAND
     language (lang)  查看或保存界面语言
-    upgrade          检查或升级 Domino 软件；update 用于配置订阅
+    upgrade          升级 Domino，或指定 mihomo、geo 独立更新
     catch            选择并捕获外部代理配置
     deploy           将代理部署到指定电脑
     plan             只检查目标和源配置，不修改设备

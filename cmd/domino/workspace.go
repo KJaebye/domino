@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const workspaceCommands = "language nodes select catch mode doctor status test scan traffic connections rules providers list add switch update remove rename set-url refresh logs log shell start tun stop restart uninstall help clear exit"
+const workspaceCommands = "language nodes select catch mode doctor status test scan traffic connections rules providers list add switch upgrade update remove rename set-url refresh logs log shell start tun stop restart uninstall help clear exit"
 
 // A workspace always belongs to the machine running this CLI. Never feed
 // slash-command operands back to the SSH destination parser.
@@ -159,6 +159,12 @@ func (a *app) menu(title string, items ...menuItem) ([]string, error) {
 
 func (a *app) workspaceMenu(cmd string) ([]string, error) {
 	switch cmd {
+	case "upgrade":
+		return a.menu(a.tr("Upgrade components", "独立更新"),
+			itemFor(a.tr("Check Domino version", "检查 Domino 版本"), cmd, "check"),
+			itemFor(a.tr("Upgrade Domino CLI", "升级 Domino 管理程序"), cmd),
+			itemFor(a.tr("Upgrade Mihomo core", "升级 Mihomo 内核"), cmd, "mihomo"),
+			itemFor(a.tr("Update Geo databases", "更新 Geo 数据库"), cmd, "geo"))
 	case "list":
 		return nil, a.configPanel()
 	case "language":

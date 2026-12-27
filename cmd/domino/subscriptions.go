@@ -170,7 +170,11 @@ func (a *app) prepareProfile(s *subscriptions, item record, file string, raw []b
 	if online {
 		kind = "subscription"
 	}
-	if err = a.copyGeo(profile, root, filepath.Dir(file), online, settings...); err != nil {
+	cache := ""
+	if online && identifier.MatchString(item.text("revision")) {
+		cache = s.cache(item)
+	}
+	if err = a.copyGeoWithCache(profile, root, filepath.Dir(file), online, cache, settings...); err != nil {
 		return err
 	}
 	if err = writeSource(root, profile, raw, file, kind); err != nil {
@@ -199,12 +203,38 @@ func (a *app) prepareProfile(s *subscriptions, item record, file string, raw []b
 	if len(settings) > 0 && settings[0]["core"] != "" {
 		core = a.expand(settings[0]["core"])
 	}
+	if online && core == filepath.Join(filepath.Dir(a.data), "mihomo") {
+		if _, statErr := os.Lstat(core); os.IsNotExist(statErr) {
+			if e = a.restoreMissingCore(core, root, body); e != nil {
+				return e
+			}
+		}
+	}
 	if e = validateWithCore(core, root, body); e != nil {
 		return e
 	}
 	meta, e := verifySource(filepath.Join(root, "source"))
 	if e != nil {
 		return e
+	}
+	// Keep verified databases available even for inactive subscriptions.
+	if online {
+		for _, name := range geoNames {
+			src, e := localFile(root, name)
+			if os.IsNotExist(e) {
+				continue
+			}
+			if e != nil {
+				return e
+			}
+			if _, e = localFile(a.data, name); os.IsNotExist(e) {
+				if e = copyFile(src, filepath.Join(a.data, name), 0600); e != nil {
+					return e
+				}
+			} else if e != nil {
+				return e
+			}
+		}
 	}
 	item.put("source_identity", meta.text("identity"))
 	item.put("source_digest", meta.text("snapshot_digest"))
@@ -343,9 +373,14 @@ func (a *app) applyProfile(s *subscriptions, item record) error {
 			p["path"] = filepath.Join(resources, name)
 		}
 	}
-	for _, name := range []string{"Country.mmdb", "geoip.metadb", "geoip.dat", "geosite.dat", "ASN.mmdb"} {
+	// A profile snapshot may contain older databases than the shared runtime.
+	for _, name := range geoNames {
 		if b, ok := files[filepath.Join(resources, name)]; ok {
-			files[filepath.Join(a.data, name)] = b
+			if _, e := localFile(a.data, name); os.IsNotExist(e) {
+				files[filepath.Join(a.data, name)] = b
+			} else if e != nil {
+				return e
+			}
 		}
 	}
 	source := filepath.Join(a.data, "source")

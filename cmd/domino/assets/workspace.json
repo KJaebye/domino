@@ -80,6 +80,11 @@
     "切换配置"
   ],
   [
+    "/upgrade",
+    "Upgrade Domino, mihomo or geo separately",
+    "分别升级 Domino、mihomo 或 geo"
+  ],
+  [
     "/update",
     "Update a profile or all",
     "更新配置或 all"

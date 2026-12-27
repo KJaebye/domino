@@ -86,19 +86,52 @@ func downloadVia(raw, proxy string, timeout time.Duration) ([]byte, http.Header,
 	return downloadLimited(raw, proxy, timeout, 32<<20)
 }
 func downloadLimited(raw, proxy string, timeout time.Duration, limit int64) ([]byte, http.Header, error) {
+	return downloadWithRoute(raw, downloadRoute{proxy: proxy}, timeout, limit)
+}
+
+type downloadRoute struct {
+	proxy  string
+	direct bool
+}
+
+// An empty proxy normally inherits HTTPS_PROXY. Only the first attempt
+// against our public mirror should ignore the process proxy settings.
+func mirrorRoutes(base, proxy string) []downloadRoute {
+	normal := downloadRoute{proxy: proxy}
+	if base != coreMirror {
+		return []downloadRoute{normal}
+	}
+	direct := downloadRoute{direct: true}
+	if proxy == "" {
+		req, _ := http.NewRequest(http.MethodGet, coreMirror, nil)
+		u, err := http.ProxyFromEnvironment(req)
+		if err != nil || u == nil {
+			return []downloadRoute{direct}
+		}
+	}
+	return []downloadRoute{direct, normal}
+}
+
+func downloadWithRoute(raw string, route downloadRoute, timeout time.Duration, limit int64) ([]byte, http.Header, error) {
 	if !validURL(raw) {
 		return nil, nil, errors.New("unexpected subscription URL")
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	defer transport.CloseIdleConnections()
-	if proxy != "" {
-		u, err := url.Parse(proxy)
+	if route.direct {
+		transport.Proxy = nil
+		transport.ResponseHeaderTimeout = 8 * time.Second
+	} else if route.proxy != "" {
+		u, err := url.Parse(route.proxy)
 		if err != nil || u.Hostname() == "" || !(u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "socks5" || u.Scheme == "socks5h") {
 			return nil, nil, errors.New("invalid local proxy")
 		}
 		transport.Proxy = http.ProxyURL(u)
 	}
 	client := http.Client{Transport: transport, Timeout: timeout, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if route.direct && req.URL.Host != via[0].URL.Host {
+			return errors.New("unexpected mirror redirect")
+		}
 		if len(via) > 5 || req.URL.Scheme != "https" || req.URL.User != nil {
 			return errors.New("invalid redirect")
 		}
