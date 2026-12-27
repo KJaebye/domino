@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 	"io"
 	"os"
@@ -316,15 +315,12 @@ func (v *workspaceView) readLine() (string, error) {
 			v.draw(line, pos, extra, "")
 			dirty = false
 		}
-		if v.input.Buffered() == 0 {
-			fds := []unix.PollFd{{Fd: 0, Events: unix.POLLIN}}
-			n, err := unix.Poll(fds, 120)
-			if err == unix.EINTR || n == 0 && err == nil {
-				continue
-			}
-			if err != nil {
-				return "", err
-			}
+		ready, err := inputReady(v.input)
+		if err != nil {
+			return "", err
+		}
+		if !ready {
+			continue
 		}
 		k, err := panelKey(v.input)
 		if err != nil {

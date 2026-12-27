@@ -13,6 +13,19 @@ import (
 
 type panelAction struct{ key, label string }
 
+// Wait briefly so resize events are handled even without keyboard input.
+func inputReady(r *bufio.Reader) (bool, error) {
+	if r.Buffered() > 0 {
+		return true, nil
+	}
+	fds := []unix.PollFd{{Fd: 0, Events: unix.POLLIN}}
+	n, err := unix.Poll(fds, 120)
+	if err == unix.EINTR {
+		return false, nil
+	}
+	return n > 0, err
+}
+
 func panelKey(r *bufio.Reader) (string, error) {
 	ch, _, err := r.ReadRune()
 	if err != nil {
@@ -65,6 +78,7 @@ func (a *app) panel(title string, items []string, selected int, buttons func(int
 	defer func() { v.previous = nil }()
 	action := -1
 	query := ""
+redraw:
 	for {
 		width, height := screenSize()
 		var matches []int
@@ -159,6 +173,19 @@ func (a *app) panel(title string, items []string, selected int, buttons func(int
 			lines = append(lines, viewLine{bar, brand})
 		}
 		origin := v.draw(query, len(query), lines, hint)
+		for {
+			ready, err := inputReady(reader)
+			if err != nil {
+				return 0, "", err
+			}
+			if w, h := screenSize(); w != width || h != height {
+				v.previous = nil
+				continue redraw
+			}
+			if ready {
+				break
+			}
+		}
 		k, e := panelKey(reader)
 		if e != nil {
 			return 0, "", e

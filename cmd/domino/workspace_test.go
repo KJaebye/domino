@@ -129,6 +129,16 @@ func TestWorkspaceTerminal(t *testing.T) {
 	send("\r")
 	expect("US A")
 	send("US")
+	expect("❯ \x1b[0mUS")
+	for _, size := range []unix.Winsize{{Row: 48, Col: 135}, {Row: 24, Col: 80}} {
+		if err := unix.IoctlSetWinsize(int(master.Fd()), unix.TIOCSWINSZ, &size); err != nil {
+			t.Fatal(err)
+		}
+		expect("US A")
+		expect(strings.Repeat("─", int(size.Col)))
+		expect("❯ \x1b[0mUS")
+		expect(fmt.Sprintf("\x1b[%d;7H", size.Row-2))
+	}
 	send("\x04")
 	io.Copy(io.Discard, master)
 	if e := cmd.Wait(); e != nil {
