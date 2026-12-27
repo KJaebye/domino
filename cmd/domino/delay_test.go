@@ -263,3 +263,30 @@ func TestDisposableDelayProvider(t *testing.T) {
 		t.Fatal(remaining)
 	}
 }
+
+func TestDelayReadiness(t *testing.T) {
+	group := "DominoDelay-" + digest([]byte("fixture"))[:16]
+	available := `{"providers":{"pool":{"proxies":[{"name":"cached"}]}}}`
+	for _, tc := range []struct {
+		members, providers string
+		ready              bool
+	}{
+		{`["DIRECT"]`, `{"providers":{}}`, false},
+		{`["DIRECT"]`, `{"providers":{"pool":{"proxies":[]}}}`, false},
+		{`["DIRECT"]`, available, false},
+		{`["DIRECT","cached"]`, available, true},
+	} {
+		c := &controller{Secret: "fixture", Address: "fixture.invalid", client: &http.Client{Transport: delayTransport(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Path == "/proxies" {
+				return delayResponse(fmt.Sprintf(`{"proxies":{"%s":{"all":%s}}}`, group, tc.members)), nil
+			}
+			if req.URL.Path != "/providers/proxies" {
+				t.Fatal(req.URL.Path)
+			}
+			return delayResponse(tc.providers), nil
+		})}}
+		if c.delayReady(map[string]any{"pool": nil}) != tc.ready {
+			t.Fatalf("unexpected readiness for %+v", tc)
+		}
+	}
+}
