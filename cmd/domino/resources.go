@@ -104,6 +104,23 @@ func (a *app) copyGeo(profile object, root, dir string, online bool, settings ..
 		}
 		return mirrorGeo(profile, needed, roots, root, base+"geo/", proxy)
 	}
+	// Older Banyan subscriptions can contain Geo rules without download
+	// locations. Keep explicit subscription choices, including partial maps.
+	if len(needed) != 0 {
+		raw, exists := profile["geox-url"]
+		urls := mapping(raw)
+		if !exists {
+			urls = make(map[string]any)
+			profile["geox-url"] = urls
+		}
+		if urls != nil {
+			for key, file := range map[string]string{"geosite": "geosite.dat", "mmdb": "Country.mmdb", "geoip": "geoip.dat"} {
+				if _, set := urls[key]; !set {
+					urls[key] = "https://downloads.oetree.cc/geo/" + file
+				}
+			}
+		}
+	}
 	for _, name := range geoNames {
 		if !needed[name] {
 			continue
