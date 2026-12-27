@@ -206,7 +206,7 @@ func TestWorkspaceFrame(t *testing.T) {
 			frame.WriteString(line.text)
 		}
 		if w == 100 {
-			for _, value := range []string{"5.0 MiB", "1.0 KiB/s", "10.0 B/s", "99 B", "▁█", "Esc / /traffic"} {
+			for _, value := range []string{"5.0 MiB", "1.0 KiB/s", "10.0 B/s", "99 B", "▁█", "Esc or /traffic"} {
 				if !strings.Contains(frame.String(), value) {
 					t.Errorf("missing %q in %s", value, frame.String())
 				}
@@ -392,5 +392,46 @@ domino --lang zh shell status
 	}
 	if out := string(c.invoke("auto\x00unavailable\x00", 0, "shell-summary")); !strings.Contains(out, "source ~/.config/domino/proxy.env") {
 		t.Fatal(out)
+	}
+}
+
+func TestWorkspaceCapturedStyles(t *testing.T) {
+	v := workspaceView{}
+	v.add("\x1b[1;36mDomino\x1b[0m  ·  \x1b[1mMode\x1b[0m\n\n  \x1b[2m当前模式\x1b[0m  \x1b[1mRule\x1b[0m\x1b[2J\n  \x1b[32m● Online\x1b[0m", "")
+	want := "  Domino  ·  Mode\n  \n  当前模式  Rule\n  ● Online"
+	if got := strings.Join(v.transcript(135, false), "\n"); got != want {
+		t.Fatal(got)
+	}
+	for _, width := range []int{9, 20, 52, 80, 135} {
+		for _, line := range v.transcript(width, true) {
+			plain := terminalSequence.ReplaceAllString(line, "")
+			if textWidth(plain) > width || strings.Contains(plain, "[") || strings.Contains(line, "\x1b[2J") {
+				t.Fatalf("bad row %q", line)
+			}
+		}
+	}
+	painted := strings.Join(v.transcript(135, true), "\n")
+	for _, tone := range []string{brand, muted, success} {
+		if !strings.Contains(painted, "\x1b["+tone+"m") {
+			t.Fatal(tone)
+		}
+	}
+}
+func TestWorkspaceLogoAndCounts(t *testing.T) {
+	a := newApp(t.TempDir())
+	a.zh = false
+	for _, ui := range []bool{false, true} {
+		lines := a.headerLines(workspaceInfo{online: true, counted: true, groups: 1, nodes: 1}, 135, 48, ui, true)
+		s := strings.Join(lines, "\n")
+		if !strings.Contains(s, "1 node / 1 group") || strings.Contains(s, "1 groups") || !strings.Contains(s, "▉\x1b[49;38;2;76;174;157m╗") {
+			t.Fatal("logo background or grammar")
+		}
+	}
+	for _, s := range []string{"List all profiles managed by Domino", "列出全部已托管的代理配置"} {
+		for _, line := range wrapDescription(s, 10) {
+			if textWidth(line) > 10 {
+				t.Fatal(line)
+			}
+		}
 	}
 }

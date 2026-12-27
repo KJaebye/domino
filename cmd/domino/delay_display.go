@@ -181,7 +181,7 @@ func (a *app) printDelay(rows []object, s *subscriptions, summary bool, label st
 			ok++
 		}
 	}
-	fmt.Printf(a.tr("%d nodes · %d available · %d unavailable\n", "%d 节点 · %d 可用 · %d 超时/不可用\n"), len(rows), ok, len(rows)-ok)
+	fmt.Printf(a.tr("%d %s · %d available · %d unavailable\n", "%d %s · %d 可用 · %d 超时/不可用\n"), len(rows), a.unit(len(rows), "node", "节点"), ok, len(rows)-ok)
 	fmt.Println()
 	for _, row := range rows {
 		key := str(row["name"])

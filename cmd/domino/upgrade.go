@@ -131,7 +131,14 @@ func (a *app) reportUpgrade(out io.Writer, transport http.RoundTripper, install,
 		if !startup {
 			return errors.New(msg)
 		}
-		fmt.Fprintln(out, msg)
+		fmt.Fprintln(out)
+		width := 0
+		if out == os.Stdout && terminalSpacing(nil) {
+			width, _ = screenSize()
+		}
+		for _, line := range wrapDescription(msg, width-3) {
+			fmt.Fprintln(out, "  "+style(line, "33"))
+		}
 		return nil
 	}
 	latest := strings.TrimPrefix(tag, "v")
@@ -142,6 +149,9 @@ func (a *app) reportUpgrade(out io.Writer, transport http.RoundTripper, install,
 		return nil
 	}
 	if startup || !install {
+		if startup {
+			fmt.Fprintln(out)
+		}
 		fmt.Fprintf(out, a.tr("Version %s available (current %s). Run domino upgrade to update.\n", "发现新版本 %s（当前 %s），运行 domino upgrade 下载升级。\n"), latest, version)
 		fmt.Fprintln(out, "https://github.com/KJaebye/domino/releases/tag/"+tag)
 	}

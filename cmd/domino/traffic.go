@@ -124,7 +124,7 @@ func (a *app) traffic(args []string) error {
 				draw()
 			} else {
 				humanHeader(a.tr("Traffic", "流量"), a.tr("Only traffic through Domino", "仅统计经过 Domino 的流量"), "32")
-				fmt.Printf("  ↑ %s  ↓ %s  %d %s\n", trafficRate(up), trafficRate(down), len(current.Connections), a.tr("connections", "连接"))
+				fmt.Printf("  ↑ %s  ↓ %s  %d %s\n", trafficRate(up), trafficRate(down), len(current.Connections), a.unit(len(current.Connections), "connection", "连接"))
 			}
 		}
 		if !*watch || i == *count {

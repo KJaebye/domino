@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	muted       = "38;2;138;143;152"
+	muted       = "38;2;158;168;181"
 	brand       = "1;38;2;105;201;181"
 	border      = "38;2;104;113;125"
 	promptColor = "1;38;2;88;189;166"
@@ -42,7 +42,34 @@ func commandText(s string) string {
 	}
 	return strings.Join(parts, " ")
 }
+
+// Keep continuation lines under the description, including double-width text.
+func wrapDescription(text string, width int) []string {
+	if width < 2 {
+		return []string{text}
+	}
+	var rows []string
+	for textWidth(text) > width {
+		n, last := 0, 0
+		for i, r := range text {
+			if r == ' ' {
+				last = i
+			}
+			n += cellWidth(r)
+			if n > width {
+				if last > 0 && last >= i/2 {
+					i = last
+				}
+				rows = append(rows, text[:i])
+				text = strings.TrimLeft(text[i:], " ")
+				break
+			}
+		}
+	}
+	return append(rows, text)
+}
 func (a *app) overview() error {
+	width, _, _ := term.GetSize(1)
 	raw, e := assets.ReadFile("assets/overview." + a.tr("en", "zh"))
 	if e != nil {
 		return e
@@ -52,14 +79,31 @@ func (a *app) overview() error {
 		case i == 0:
 			line = heading(strings.TrimPrefix(line, "Domino  ·  "))
 		case strings.HasPrefix(line, "  usage: "):
-			line = "  " + style("usage:", "1") + " " + commandText(line[9:])
+			prefix := "  " + style("usage:", "1") + " "
+			for _, part := range wrapDescription(line[9:], width-10) {
+				fmt.Println(prefix + commandText(part))
+				prefix = "         "
+			}
+			continue
 		case strings.HasPrefix(line, "  domino "):
 			left, desc, ok := strings.Cut(line[2:], "  ")
 			if ok {
-				for _, phrase := range []string{"domino USER@IP deploy", "domino COMMAND -h"} {
-					desc = strings.ReplaceAll(desc, phrase, commandText(phrase))
+				desc = strings.TrimLeft(desc, " ")
+				col := textWidth(line) - textWidth(desc)
+				prefix := "  " + commandText(left) + strings.Repeat(" ", col-textWidth(left)-2)
+				if width > 10 && width-col < 22 {
+					fmt.Println("  " + commandText(left))
+					col = 4
+					prefix = "    "
 				}
-				line = "  " + commandText(left) + "  " + desc
+				for _, part := range wrapDescription(desc, width-col-1) {
+					for _, phrase := range []string{"domino USER@IP deploy", "domino COMMAND -h"} {
+						part = strings.ReplaceAll(part, phrase, commandText(phrase))
+					}
+					fmt.Println(prefix + part)
+					prefix = strings.Repeat(" ", col)
+				}
+				continue
 			}
 		case line != "":
 			line = "  " + style(strings.TrimSpace(line), "1;36")
@@ -113,6 +157,12 @@ func splitFooter(left, right string, width int, keepRight bool) string {
 	pad := space - textWidth(left) - textWidth(right)
 	return "  " + left + strings.Repeat(" ", pad) + right
 }
+func (a *app) unit(count int, en, zh string) string {
+	if count != 1 {
+		en += "s"
+	}
+	return a.tr(en, zh)
+}
 func logoLine(row int, line string, color bool) string {
 	if !color {
 		return line
@@ -120,7 +170,7 @@ func logoLine(row int, line string, color bool) string {
 	var out strings.Builder
 	last := ""
 	for col, r := range []rune(line) {
-		code := "38;2;76;174;157"
+		code := "49;38;2;76;174;157"
 		if r == '▉' {
 			code = "38;2;105;201;181;48;2;63;143;130"
 			if (row+col)%2 == 1 {
@@ -152,7 +202,7 @@ func (a *app) headerLines(info workspaceInfo, width, height int, ui, color bool)
 	}
 	side := width >= size+30 && (!ui || height >= 22)
 	stack := width >= size+2 && (!ui || height >= 28)
-	dim, good, bad, pending := "2", "32", "31", "33"
+	dim, good, bad, pending := "38;2;169;178;190", "32", "31", "33"
 	if ui {
 		dim, good, bad, pending = muted, success, failure, warning
 	}
@@ -198,7 +248,7 @@ func (a *app) headerLines(info workspaceInfo, width, height int, ui, color bool)
 	}
 	status += port
 	if info.online && info.counted {
-		status += fmt.Sprintf(a.tr("  ·  %d nodes / %d groups", "  ·  %d 节点 / %d 组"), info.nodes, info.groups)
+		status += fmt.Sprintf("  ·  %d %s / %d %s", info.nodes, a.unit(info.nodes, "node", "节点"), info.groups, a.unit(info.groups, "group", "组"))
 	}
 	available := width - 2
 	if side {

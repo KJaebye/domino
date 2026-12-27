@@ -283,7 +283,7 @@ func (a *app) configPanel() error {
 			names = append(names, mark+item.text("name"))
 		}
 		if title == "" {
-			title = fmt.Sprintf(a.tr("Profile management · %d profiles · current: %s", "配置管理 · %d 个配置 · 当前：%s"), len(names), active)
+			title = fmt.Sprintf(a.tr("Profile management · %d %s · current: %s", "配置管理 · %d %s · 当前：%s"), len(names), a.unit(len(names), "profile", "个配置"), active)
 		}
 		i, key, e := a.panel(title, names, index, func(i int) []panelAction {
 			var list []panelAction

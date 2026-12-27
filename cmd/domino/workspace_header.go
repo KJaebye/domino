@@ -86,7 +86,7 @@ func (a *app) workspaceInfo(target string, desktop bool) workspaceInfo {
 		if c.request("GET", "/configs", nil, &live) == nil {
 			info.online = true
 			info.mode = live.Mode
-			info.state = a.tr("API online; connectivity not checked", "接口在线 · 出网未检测")
+			info.state = a.tr("API online · connectivity not checked", "接口在线 · 出网未检测")
 			var data struct{ Proxies map[string]proxy }
 			if c.request("GET", "/proxies", nil, &data) == nil {
 				info.counted = true

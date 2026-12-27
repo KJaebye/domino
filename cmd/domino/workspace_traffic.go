@@ -41,7 +41,7 @@ func (v *workspaceView) monitorRows(w int, interval float64, inline bool) []view
 	} else {
 		up, down = humanBytes(v.sample.UploadTotal), humanBytes(v.sample.DownloadTotal)
 		connections = fmt.Sprint(len(v.sample.Connections))
-		if v.sample.Memory != nil {
+		if v.sample.Memory != nil && *v.sample.Memory > 0 {
 			mem = humanBytes(*v.sample.Memory)
 		}
 		if len(v.speed) > 0 {
@@ -53,10 +53,29 @@ func (v *workspaceView) monitorRows(w int, interval float64, inline bool) []view
 			row(a.tr("Sampling rates…", "正在采样速率…"), muted)
 		}
 	}
-	row(a.tr("↑ Upload  ", "↑ 上传  ")+rates[0], success)
-	row(a.tr("↓ Download  ", "↓ 下载  ")+rates[1], brand)
-	row(a.tr("Total upload  ", "累计上传  ")+up+a.tr("    Total download  ", "    累计下载  ")+down, "")
-	row(a.tr("Active connections  ", "活跃连接  ")+connections+a.tr("    Core memory  ", "    内核内存  ")+mem, "")
+	pad := func(label string, width int) string {
+		if n := width - textWidth(label); n > 0 {
+			return label + strings.Repeat(" ", n)
+		}
+		return label
+	}
+	labelWidth := a.tr("Active connections", "活跃连接")
+	field := func(label, value string) string { return pad(label, textWidth(labelWidth)+2) + value }
+	row(field(a.tr("↑ Upload", "↑ 上传"), rates[0]), success)
+	row(field(a.tr("↓ Download", "↓ 下载"), rates[1]), brand)
+	left := []string{field(a.tr("Total upload", "累计上传"), up), field(labelWidth, connections)}
+	right := []string{field(a.tr("Total download", "累计下载"), down), field(a.tr("Core memory", "内核内存"), mem)}
+	column := textWidth(labelWidth) + 17
+	if w >= column*2+3 {
+		for i := range left {
+			row(pad(left[i], column)+right[i], "")
+		}
+	} else {
+		for i := range left {
+			row(left[i], "")
+			row(right[i], "")
+		}
+	}
 	for i, label := range []string{a.tr("Upload", "上传"), a.tr("Download", "下载")} {
 		peak := 0.0
 		for _, pair := range v.speed {
@@ -81,7 +100,7 @@ func (v *workspaceView) monitorRows(w int, interval float64, inline bool) []view
 		row(graph, []string{success, brand}[i])
 	}
 	if inline {
-		row(a.tr("Esc / /traffic to close · footer refreshes every 2s", "Esc / /traffic 关闭面板 · 底部每 2 秒刷新"), muted)
+		row(a.tr("Esc or /traffic to close", "按 Esc 或输入 /traffic 关闭面板"), muted)
 	} else {
 		row(a.tr("q / Esc / Ctrl+C to exit · totals since core startup", "q / Esc / Ctrl+C 退出 · 累计值自内核启动计数"), muted)
 	}

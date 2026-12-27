@@ -10,6 +10,7 @@ import (
 	"golang.org/x/term"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -26,7 +27,7 @@ type workspaceView struct {
 	target    string
 	info      workspaceInfo
 	commands  [][3]string
-	events    []viewLine
+	events    [][]viewLine
 	previous  []string
 	input     *bufio.Reader
 	history   []string
@@ -41,25 +42,79 @@ type workspaceView struct {
 	question  string
 }
 
+// Decode only Domino's text styles. Never replay captured terminal commands.
+var terminalSequence = regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]")
+
+func transcriptLine(s, tone string) []viewLine {
+	var spans []viewLine
+	appendText := func(part string) {
+		if part != "" {
+			spans = append(spans, viewLine{clean(part), tone})
+		}
+	}
+	start := 0
+	for _, hit := range terminalSequence.FindAllStringIndex(s, -1) {
+		appendText(s[start:hit[0]])
+		code := s[hit[0]+2 : hit[1]]
+		switch code {
+		case "0m", "m":
+			tone = ""
+		case "2m":
+			tone = muted
+		case "32m":
+			tone = success
+		case "31m":
+			tone = failure
+		case "33m":
+			tone = warning
+		case "1;36m", "36m":
+			tone = brand
+		case "1m":
+			tone = "1"
+		}
+		start = hit[1]
+	}
+	appendText(s[start:])
+	return spans
+}
+
 func (v *workspaceView) add(text, tone string) {
 	for _, s := range strings.Split(strings.Trim(text, "\r\n"), "\n") {
-		lineTone := tone
 		if tone == "" {
-			switch {
-			case strings.HasPrefix(strings.TrimSpace(s), "Domino  ·"):
-				lineTone = brand
-			case strings.HasPrefix(strings.TrimSpace(s), "● "):
-				lineTone = "32"
-			case strings.HasPrefix(strings.TrimSpace(s), "○ "):
-				lineTone = warning
-			}
+			s = strings.TrimPrefix(s, "  ")
 		}
-		v.events = append(v.events, viewLine{clean(s), lineTone})
+		v.events = append(v.events, transcriptLine(s, tone))
 	}
 	if len(v.events) > 400 {
 		v.events = v.events[len(v.events)-400:]
 	}
 	v.scroll = 0
+}
+
+// Wrap printable cells before applying color so each row resets its own styles.
+func (v *workspaceView) transcript(width int, color bool) []string {
+	var rows []string
+	for _, event := range v.events {
+		var line strings.Builder
+		line.WriteString("  ")
+		n := 2
+		for _, span := range event {
+			start := 0
+			for i, r := range span.text {
+				if n+cellWidth(r) > width {
+					line.WriteString(paint(span.text[start:i], span.tone, color))
+					rows = append(rows, line.String())
+					line.Reset()
+					line.WriteString("  ")
+					start, n = i, 2
+				}
+				n += cellWidth(r)
+			}
+			line.WriteString(paint(span.text[start:], span.tone, color))
+		}
+		rows = append(rows, line.String())
+	}
+	return rows
 }
 func (v *workspaceView) refresh() {
 	v.info = v.app.workspaceInfo(v.target, true)
@@ -91,7 +146,7 @@ func (v *workspaceView) refresh() {
 		}
 		up, down = trafficRate(sample[0]), trafficRate(sample[1])
 	}
-	v.stats = fmt.Sprintf("↑ %s  ↓ %s  ·  %d %s", up, down, len(curr.Connections), v.app.tr("connections", "连接"))
+	v.stats = fmt.Sprintf("↑ %s  ↓ %s  ·  %d %s", up, down, len(curr.Connections), v.app.unit(len(curr.Connections), "connection", "连接"))
 	v.sample, v.last = curr, now
 }
 
@@ -140,28 +195,22 @@ func (v *workspaceView) draw(line string, pos int, extra []viewLine, hint string
 	for i, s := range extra {
 		put(start+i, s)
 	}
-	if v.inline {
-		for _, s := range v.monitor(w) {
-			if top >= start-1 {
+	if v.inline && start-top >= 4 {
+		monitor := v.monitor(w)
+		// Keep room for command output when a small window cannot fit the graphs.
+		if len(monitor) > start-top-3 {
+			monitor = []viewLine{monitor[2], monitor[3], monitor[4], monitor[len(monitor)-1]}
+		}
+		for _, s := range monitor {
+			if top >= start-2 {
 				break
 			}
 			put(top, s)
 			top++
 		}
+		top++
 	}
-	var wrapped []viewLine
-	for _, event := range v.events {
-		line := "  " + event.text
-		n, startByte := 0, 0
-		for i, r := range line {
-			if n+cellWidth(r) > w {
-				wrapped = append(wrapped, viewLine{line[startByte:i], event.tone})
-				startByte, n = i, 0
-			}
-			n += cellWidth(r)
-		}
-		wrapped = append(wrapped, viewLine{line[startByte:], event.tone})
-	}
+	wrapped := v.transcript(w-1, color)
 	v.rowCount = len(wrapped)
 	if v.scroll >= len(wrapped) {
 		v.scroll = 0
@@ -175,8 +224,7 @@ func (v *workspaceView) draw(line string, pos int, extra []viewLine, hint string
 		from = 0
 	}
 	for i := from; i < end && top < start; i++ {
-		s := wrapped[i]
-		rows[top] = paint(s.text, s.tone, color)
+		rows[top] = wrapped[i]
 		top++
 	}
 	bar := paint(strings.Repeat("─", w), border, color)
@@ -432,7 +480,7 @@ func (v *workspaceView) execute(args []string) error {
 	go func() { b, _ := io.ReadAll(io.LimitReader(r, 1<<20)); io.Copy(io.Discard, r); r.Close(); done <- b }()
 	old := os.Stdout
 	func() { os.Stdout = w; defer func() { os.Stdout = old; w.Close() }(); e = v.app.runLocal(args) }()
-	text := strings.TrimSpace(string(<-done))
+	text := strings.Trim(string(<-done), "\r\n")
 	if text != "" {
 		v.add(text, "")
 	}
@@ -443,9 +491,24 @@ func (v *workspaceView) enter() {
 	fmt.Print(strings.Repeat("\r\n", h), "\033[H")
 	v.previous = nil
 }
+
+// Leave a static transcript in scrollback without the picker, cursor or footer.
 func (v *workspaceView) leave() {
+	inline := v.inline
+
+	v.inline = false
+	v.scroll = 0
+	v.draw("", 0, nil, "")
 	_, h := screenSize()
-	fmt.Printf("\033[%d;1H\033[2K\033[?25h\r\n", h)
+	row := h - 4
+	if row < 1 {
+		row = 1
+	}
+	for row > 1 && row-2 < len(v.previous) && strings.TrimSpace(v.previous[row-2]) == "" {
+		row--
+	}
+	fmt.Printf("\033[%d;1H\033[J\033[?25h\r\n", row)
+	v.inline = inline
 	v.previous = nil
 }
 func (a *app) ui(target string) error {
@@ -483,6 +546,9 @@ func (a *app) ui(target string) error {
 			continue
 		}
 		if !sensitiveLine(line) {
+			if len(v.events) > 0 && len(v.events[len(v.events)-1]) > 0 {
+				v.add("", "")
+			}
 			v.add("❯ "+line, "1;38;2;120;180;237")
 		}
 		switch words[0] {
