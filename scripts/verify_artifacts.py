@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
 """Check current release bytes and smoke both packages outside the checkout."""
+if __package__:
+    from . import native_release
+else:
+    import native_release
+
 import hashlib
 import json
 import os
@@ -15,6 +20,13 @@ ROOT=Path(__file__).resolve().parents[1]
 
 def verify(release):
     manifest=json.loads((release/'release.json').read_text());version=manifest['version'];distribution=manifest.get('distribution','domino').replace('-','_')
+    if int(version.split('.')[0]) >= 2:
+        if __package__:
+            from . import build_distribution
+        else:
+            import build_distribution
+        checked, files = build_distribution.load_runtime(release)
+        return native_release.verify(ROOT, release, checked, files)
     for line in (release/'SHA256SUMS').read_text().splitlines():
         digest,name=line.split('  ');assert hashlib.sha256((release/name).read_bytes()).hexdigest()==digest,name
     for name,digest in manifest['source_files'].items():assert hashlib.sha256((ROOT/name).read_bytes()).hexdigest()==digest,name

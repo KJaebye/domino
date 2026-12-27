@@ -4,6 +4,11 @@
 Consumes checksum-verified runtime artifacts. Does not install packages, publish,
 start services, inspect user configuration, or generate signing keys.
 """
+if __package__:
+    from . import native_release
+else:
+    import native_release
+
 import argparse
 from datetime import datetime, timezone
 from email.utils import format_datetime, parseaddr
@@ -146,7 +151,11 @@ def load_runtime(release):
             if total > 100 * 1024 * 1024:
                 raise ValueError('Runtime exceeds size limit')
             files[relative] = archive.extractfile(member).read()
-    if 'cli/domino_install.py' not in files:
+    if int(version.split('.')[0]) >= 2:
+        if manifest.get('implementation') != 'go':
+            raise ValueError('Expected a Go runtime')
+        native_release.validate_payload(files)
+    elif 'cli/domino_install.py' not in files:
         raise ValueError('Runtime lacks package entry points')
     return manifest, files
 
@@ -176,6 +185,12 @@ def payload(runtime):
         files[target] = (content, 0o644)
     files['usr/bin/domino'] = (wrapper('package_cli'), 0o755)
     files['usr/bin/domino-install'] = (wrapper('package_install'), 0o755)
+    if 'cli/domino-targets/SHA256SUMS' in runtime:
+        for entry in ('domino', 'domino-install'):
+            files['usr/bin/' + entry] = (native_release.launcher(entry, '$bin/../lib/domino/cli'), 0o755)
+        for target in native_release.TARGETS:
+            key = 'cli/domino-targets/domino-' + target
+            files['usr/lib/domino/' + key] = (runtime[key], 0o755)
     notice = runtime.get('NOTICE', b'')
     license_text = runtime.get('LICENSE', b'Project license has not been selected; consult the copyright holder.\n')
     files[f'usr/share/doc/{PACKAGE}/copyright'] = (license_text + b'\n' + notice, 0o644)
@@ -200,7 +215,7 @@ def repository(output, deb, control, epoch, previous_repo=None):
                 continue
             relative = path.relative_to(old_pool).as_posix()
             if (not re.fullmatch(r'main/d/domino-proxy/domino-proxy_\d+\.\d+\.\d+-\d+_all\.deb', relative)
-                    or not path.is_file() or path.stat().st_size > 32 * 1024 * 1024):
+                    or not path.is_file() or path.stat().st_size > 96 * 1024 * 1024):
                 raise ValueError('Invalid previous apt pool member')
             if not path.read_bytes().startswith(b'!<arch>\n'):
                 raise ValueError('Previous apt pool member is not a Debian archive')
@@ -216,7 +231,7 @@ def repository(output, deb, control, epoch, previous_repo=None):
                 continue
             relative = path.relative_to(previous_repo).as_posix()
             match = re.fullmatch(r'dists/stable/main/binary-(?:amd64|arm64)/by-hash/(SHA256|SHA512)/([a-f0-9]+)', relative)
-            if not match or not path.is_file() or path.stat().st_size > 32 * 1024 * 1024:
+            if not match or not path.is_file() or path.stat().st_size > 96 * 1024 * 1024:
                 raise ValueError('Invalid previous apt hash index')
             data = path.read_bytes()
             if hashlib.new(match[1].lower(), data).hexdigest() != match[2]:
@@ -290,6 +305,9 @@ def build(release, output, maintainer=MAINTAINER, sign_key=None, epoch=None, pre
                'Description: Proxy configuration management and independent SSH deployment\n'
                ' Installs the Domino CLI with bundled Python dependencies.\n'
                ' Local proxy initialization is explicit: run domino-install as a normal user.\n')
+    if manifest.get('implementation') == 'go':
+        control = control.replace('python3 (>= 3.9), ', '').replace(
+            'with bundled Python dependencies', 'with native executables for Linux and macOS')
     md5sums = ''.join(hashlib.md5(data).hexdigest() + '  ' + name + '\n' for name, (data, _) in sorted(files.items()))
     control_files = {'control': (control.encode(), 0o644), 'md5sums': (md5sums.encode(), 0o644)}
     output.parent.mkdir(parents=True, exist_ok=True)

@@ -23,8 +23,18 @@ type platformSet struct {
 	sums             map[string]string
 }
 
+// Universal distributions keep all four executables in one directory.
+// A staged runtime moves the host program out of that directory.
+func targetDir(executable, host string) string {
+	dir := filepath.Dir(executable)
+	if filepath.Base(dir) == "domino-targets" && filepath.Base(executable) == "domino-"+host {
+		return dir
+	}
+	return filepath.Join(dir, "domino-targets")
+}
+
 func readPlatformSet(executable, host string) (*platformSet, error) {
-	dir := filepath.Join(filepath.Dir(executable), "domino-targets")
+	dir := targetDir(executable, host)
 	info, err := os.Lstat(dir)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -75,7 +85,7 @@ func (s *platformSet) path(key string) string {
 	if key == s.host {
 		return s.executable
 	}
-	return filepath.Join(filepath.Dir(s.executable), "domino-targets", "domino-"+key)
+	return filepath.Join(targetDir(s.executable, s.host), "domino-"+key)
 }
 func (s *platformSet) check(path, key string) error {
 	info, e := os.Lstat(path)

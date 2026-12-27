@@ -249,8 +249,11 @@ class ReleaseTests(unittest.TestCase):
 
     def test_checked_in_versions_match(self):
         root = Path(build_release.__file__).resolve().parents[1]
-        inputs = {name: (root / name).read_bytes() for name in ('src/domino_cli.py', 'pyproject.toml')}
-        self.assertEqual(build_release.source_version(inputs), build_release.cli.VERSION)
+        version = build_release.native_release.version_at(root)
+        self.assertIn(f'const version = "{version}"', (root / 'cmd/domino/main.go').read_text())
+        self.assertIn(f'version = "{version}"', (root / 'pyproject.toml').read_text())
+        self.assertIn('manylinux', build_release.wheel_name(version))
+        self.assertTrue(build_release.wheel_name('1.3.5').endswith('-any.whl'))
 
     def test_existing_outputs_including_dangling_links_are_never_overwritten(self):
         for kind in ['empty', 'nonempty', 'file', 'symlink']:

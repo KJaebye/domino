@@ -1,6 +1,6 @@
 from contextlib import redirect_stdout
 import io
-import ast
+import re
 import os
 import subprocess
 import sys
@@ -23,12 +23,11 @@ class RepositoryChecksTests(unittest.TestCase):
         project=check.ROOT
         self.assertEqual(list(project.glob('*.py')),[])
         with tempfile.TemporaryDirectory() as directory:
-            result=subprocess.run([sys.executable,'-S',str(project/'domino'),'--version'],
+            subprocess.run(['make','build'],cwd=project,check=True)
+            result=subprocess.run([str(project/'domino'),'--version'],
                                   cwd=directory,env={**os.environ,'HOME':directory},capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stderr)
-            tree=ast.parse((project/'src/domino_cli.py').read_text())
-            version=next(ast.literal_eval(node.value) for node in tree.body if isinstance(node,ast.Assign)
-                         and any(isinstance(t,ast.Name) and t.id=='VERSION' for t in node.targets))
+            version,=re.findall(r'^const version = "([0-9.]+)"$',(project/'cmd/domino/main.go').read_text(),re.M)
             self.assertEqual(result.stdout.strip(),version)
             self.assertEqual(list(Path(directory).iterdir()),[])
 

@@ -1,5 +1,7 @@
 # pip、Homebrew 与 apt 分发
 
+2.0 的 GitHub runtime、Homebrew、Debian 和 PyPI wheel 共用同一组 Go 程序。每个包都含 macOS 和 Linux 的 arm64、amd64 版本，入口按平台选择程序，也可部署到其他平台。PyPI 的 Python 要求仅用于安装。通过源码包构建需 Go 1.19+、Make 和 gzip。既有的 1.x 版本标签及公开产物保持不变。
+
 **1.3.0 已于 2026-11-24 正式发布**，固定源码为 `v1.3.0` 的 `c3963b8`，构建渠道为 release。GitHub Release、PyPI、Homebrew tap、自建签名 APT 和下载中心均已更新并完成摘要/签名校验，PyPI 隔离安装及 Ubuntu 24.04 隔离 APT 更新与下载通过。Mac 公司现场验收保留原记录；最新源码的 Ubuntu 真机服务、桌面代理和自启验收仍待完成。1.2.3 原始产物与历史记录继续保留。
 
 三个渠道只安装管理命令。包安装、升级、卸载不会初始化本机服务、捕获配置、调整系统代理或改 shell 文件。需要本机代理时，以普通用户显式运行 `domino-install`；已有离线部署包时也可使用 `domino init --bundle /path/to/bundle.tar.gz`。仅管理远端设备则无需初始化本机服务。
@@ -9,7 +11,7 @@
 | 渠道 | 发行名称 | 管理命令 | 平台 |
 | --- | --- | --- | --- |
 | pip / pipx | `domino-proxy` | `domino`、`domino-install` | macOS、Ubuntu；Python 3.9+ |
-| Homebrew 自建 tap | `domino` | 同上 | 首先验收 macOS；配方使用 Python 3.13 |
+| Homebrew 自建 tap | `domino` | 同上 | macOS 和 Linux 的原生 CLI |
 | apt / 本地 deb | `domino-proxy` | 同上 | Ubuntu 22.04 / 24.04，amd64 / arm64 |
 
 每台机器选择一个安装渠道，并由同一包管理器负责后续升级和卸载。目前 macOS / Ubuntu 均可使用 pip（venv）或 pipx；pipx 为 CLI 单独隔离依赖（[PyPA 说明](https://packaging.python.org/en/latest/guides/installing-stand-alone-command-line-tools/)）。Homebrew / apt 使用下文的公开安装入口。开发环境继续使用 `.venv`，不与系统安装混用。

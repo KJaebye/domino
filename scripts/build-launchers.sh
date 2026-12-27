@@ -3,6 +3,7 @@
 # Exclude workspace revision metadata so CLI-only edits cannot change the app.
 set -eu
 out=cmd/domino/launcherdata
+mkdir -p "$out"
 work=$(mktemp -d)
 trap 'rm -f "$work/Domino" "$work/Domino.gz"; rmdir "$work"' EXIT
 for arch in arm64 amd64; do

@@ -50,6 +50,12 @@ func TestPlatformPackages(t *testing.T) {
 				return set
 			}
 			source := get(primary, key)
+			// The universal wheel, Debian package and Homebrew runtime
+			// keep the executable next to the other three targets.
+			universal := filepath.Join(dir, "domino-targets", "domino-"+key)
+			check(copyFile(primary, universal, 0700))
+			shared := get(universal, key)
+			check(shared.copyTo(filepath.Join(t.TempDir(), "domino"), key, true))
 			if key == runtime.GOOS+"-"+runtime.GOARCH {
 				c := sandboxCLI{primary, t.TempDir(), t}
 				c.invoke("", 0, "--version")

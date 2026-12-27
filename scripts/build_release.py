@@ -20,12 +20,18 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import domino_cli as cli
+if __package__:
+    from . import native_release
+else:
+    import native_release
 
 DISTRIBUTION = 'domino-proxy'
 WHEEL_NAME = DISTRIBUTION.replace('-', '_')
 VERSION_PATTERN = r'(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)'
 
 def wheel_name(version, distribution=DISTRIBUTION):
+    if distribution == DISTRIBUTION and version.split('.')[0].isdigit() and int(version.split('.')[0]) >= 2:
+        return native_release.wheel_name(version)
     return distribution.replace('-', '_') + f'-{version}-py3-none-any.whl'
 
 
@@ -59,6 +65,8 @@ def hashes(inputs):
 
 
 def formula_text(archive, version, digest, base):
+    if int(version.split('.')[0]) >= 2:
+        return native_release.formula(archive, version, digest, base)
     return '''class Domino < Formula
   desc "Command-line proxy management and independent deployment"
   homepage "https://github.com/KJaebye/domino"
@@ -305,9 +313,12 @@ def main():
         if (parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password
                 or parsed.query or parsed.fragment):
             parser.error('--base-url must be a public HTTPS directory')
+    native = (ROOT / 'cmd/domino/main.go').is_file()
+    def capture():
+        return native_release.sources(ROOT) if native else {n: (ROOT/n).read_bytes() for n in SOURCE_FILES}
     try:
-        inputs = {name: (ROOT / name).read_bytes() for name in SOURCE_FILES}
-        version = source_version(inputs)
+        inputs = capture()
+        version = native_release.version_at(ROOT) if native else source_version(inputs)
     except (OSError, ValueError, SyntaxError, TypeError) as error:
         parser.error('Version/source preflight failed: ' + str(error))
     output = Path(os.path.abspath(args.output or ROOT / 'dist/release'))
@@ -322,15 +333,15 @@ def main():
             source, artifacts = work / 'source', work / 'artifacts'
             source.mkdir()
             artifacts.mkdir()
-            paths = build(source, artifacts, inputs, version, args.base_url)
-            if (hashes({name: (ROOT / name).read_bytes() for name in SOURCE_FILES}) != source_hashes
+            paths = (native_release.build if native else build)(source, artifacts, inputs, version, args.base_url)
+            if (hashes(capture()) != source_hashes
                     or Path(__file__).read_bytes() != builder):
                 raise RuntimeError('Sources changed during the build; no release delivered. Rebuild from a stable tree.')
             entries = [{'name': path.name, 'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
                         'bytes': path.stat().st_size} for path in sorted(paths)]
             manifest = {'schema_version': 1, 'distribution': DISTRIBUTION, 'version': version, 'published': False,
                         'built_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
-                        'python': sys.version.split()[0], 'source_files': source_hashes,
+                        **({'implementation': 'go'} if native else {'python': sys.version.split()[0]}), 'source_files': source_hashes,
                         'build_script_sha256': hashlib.sha256(builder).hexdigest(), 'files': entries}
             release = artifacts / 'release.json'
             release.write_text(json.dumps(manifest, indent=2) + '\n')
