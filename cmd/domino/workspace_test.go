@@ -48,6 +48,7 @@ func TestWorkspaceTerminal(t *testing.T) {
 	a := newApp(cli.home)
 	var requests atomic.Int64
 	var direct atomic.Bool
+	started := make(chan struct{}, 1)
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer fixture" {
 			w.WriteHeader(403)
@@ -70,10 +71,18 @@ func TestWorkspaceTerminal(t *testing.T) {
 				mode = "direct"
 			}
 			fmt.Fprintf(w, "{\"mode\":%q}", mode)
+		case "/proxies/US B/delay":
+			started <- struct{}{}
+			select {
+			case <-r.Context().Done():
+			case <-time.After(8 * time.Second):
+			}
+		case "/proxies/US A/delay":
+			fmt.Fprint(w, "{\"delay\":42}")
 		case "/connections":
 			fmt.Fprintf(w, "{\"downloadTotal\":%d,\"uploadTotal\":1,\"connections\":[]}", requests.Add(1)*1024)
 		case "/proxies":
-			fmt.Fprint(w, "{\"proxies\":{\"Group\":{\"type\":\"Selector\",\"all\":[\"First\",\"US A\"],\"now\":\"First\"}}}")
+			fmt.Fprint(w, "{\"proxies\":{\"Group\":{\"type\":\"Selector\",\"all\":[\"First\",\"US A\",\"US B\"],\"now\":\"First\"},\"US A\":{\"type\":\"HTTP\"},\"US B\":{\"type\":\"HTTP\"},\"First\":{\"type\":\"HTTP\"}}}")
 		default:
 			w.WriteHeader(404)
 		}
@@ -102,6 +111,11 @@ func TestWorkspaceTerminal(t *testing.T) {
 	expect("US A")
 	send("\x1b")
 	expect(workspacePrompt)
+	send("/select US\r")
+	expect("Choose node")
+	expect("US B")
+	send("\x1b")
+	expect(workspacePrompt)
 	send("/test\r")
 	expect("All profiles")
 	send("\x1b")
@@ -114,8 +128,17 @@ func TestWorkspaceTerminal(t *testing.T) {
 	expect("Preview cleanup")
 	send("\x1b")
 	expect(workspacePrompt)
+	send("/test --node 'US B'\r")
+	expect("Running test")
+	select {
+	case <-started:
+	case <-time.After(4 * time.Second):
+		t.Fatal("test did not start")
+	}
 	send("/traffic --inline\r")
 	expect("Sampling")
+	send("\x03")
+	expect("Interrupted")
 	send("/hel")
 	expect("Monitoring live")
 	send("p\r")
@@ -130,6 +153,9 @@ func TestWorkspaceTerminal(t *testing.T) {
 	expect("US A")
 	send("US")
 	expect("❯ \x1b[0mUS")
+	send("\x14")
+	expect("US A  ·  42 ms")
+	expect("\x1b[28;7H")
 	for _, size := range []unix.Winsize{{Row: 48, Col: 135}, {Row: 24, Col: 80}} {
 		if err := unix.IoctlSetWinsize(int(master.Fd()), unix.TIOCSWINSZ, &size); err != nil {
 			t.Fatal(err)
@@ -302,6 +328,9 @@ func startTerminal(t *testing.T, cmd *exec.Cmd) (func(string), func(string), *os
 				t.Fatal(err)
 			}
 			pending += string(block[:n])
+			if strings.Contains(pending, "private-fixture") {
+				t.Fatal("hidden input was echoed")
+			}
 		}
 		pending = pending[strings.Index(pending, pattern)+len(pattern):]
 	}
@@ -443,5 +472,66 @@ func TestWorkspaceLogoAndCounts(t *testing.T) {
 				t.Fatal(line)
 			}
 		}
+	}
+}
+
+func TestParityProfileManager(t *testing.T) {
+	cli := isolatedCLI(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, cli.path, "--lang", "en", "ui")
+	cmd.Env = []string{"HOME=" + cli.home, "TERM=xterm-256color", "NO_COLOR=1", "PATH=/nonexistent", "DOMINO_NO_UPDATE_CHECK=1"}
+	send, expect, master := startTerminal(t, cmd)
+	expect(workspacePrompt)
+	send("/list\r")
+	expect("[ Add ]")
+	send("\t\r")
+	expect("Profile name")
+	send("all\r")
+	expect("HTTPS subscription URL")
+	send("invalid\r")
+	expect("Invalid HTTPS")
+	send("\t\r")
+	expect("Profile name")
+	send("all\r")
+	expect("HTTPS subscription URL")
+	send("https://example.invalid/private-fixture\r")
+	expect("✓ add")
+	send("\x1b")
+	expect(workspacePrompt)
+	send("/update\r")
+	expect("Update all subscriptions")
+	send("\x1b")
+	expect(workspacePrompt)
+	send("\x04")
+	io.Copy(io.Discard, master)
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	rows := sequence(cli.json("", 0, "list", "--json")["configs"])
+	if len(rows) != 1 || mapping(rows[0])["name"] != "all" {
+		t.Fatal("missing profile")
+	}
+	if !reflect.DeepEqual(profileUpdate("all"), []string{"configs", "--update", "all"}) {
+		t.Fatal("single profile would trigger bulk update")
+	}
+}
+
+func TestParityAgentAndScan(t *testing.T) {
+	c := isolatedCLI(t)
+	for _, tc := range []struct {
+		cmd, code string
+		status    int
+	}{
+		{"uninstall", "UNSUPPORTED_OPERATION", 3}, {"doctor", "UNSUPPORTED_OPERATION", 3}, {"list --import-current demo", "UNSUPPORTED_OPERATION", 3}, {"rollback", "OPERATION_FAILED", 8}, {"rename old new", "SUBSCRIPTION_NOT_FOUND", 3}, {"select --node n", "INVALID_ARGUMENT", 2},
+	} {
+		doc := c.json("", tc.status, append([]string{"--output=json", "--dry-run"}, strings.Fields(tc.cmd)...)...)
+		if mapping(doc["error"])["code"] != tc.code || doc["changed"] != false {
+			t.Fatal(tc.cmd, doc["error"])
+		}
+	}
+	a := newApp(c.home)
+	if _, w := a.discover(); len(w) != 0 {
+		t.Fatal("missing client must not trigger an invalid index warning")
 	}
 }

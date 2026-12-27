@@ -378,7 +378,9 @@ func main() {
 		if filepath.Base(os.Args[0]) == "domino-install" {
 			args = append([]string{"init"}, args...)
 		}
-		if isMachine(args) {
+		if len(args) == 1 && args[0] == "--workspace-read" {
+			err = a.workspaceWorker()
+		} else if isMachine(args) {
 			a.machine = true
 			os.Exit(a.agent(args))
 		} else {

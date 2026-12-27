@@ -19,9 +19,12 @@ const (
 	highlight   = "1;38;2;243;255;249;48;2;40;75;71"
 )
 
+// Set once at startup in the isolated workspace reader only.
+var workspaceColor bool
+
 func colors() bool {
 	_, off := os.LookupEnv("NO_COLOR")
-	return !off && os.Getenv("TERM") != "dumb" && term.IsTerminal(1)
+	return !off && os.Getenv("TERM") != "dumb" && (workspaceColor || term.IsTerminal(1))
 }
 func paint(text, code string, enabled bool) string {
 	if !enabled || code == "" || text == "" {

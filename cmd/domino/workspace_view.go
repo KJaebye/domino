@@ -9,6 +9,7 @@ import (
 	"golang.org/x/term"
 	"io"
 	"os"
+	"os/signal"
 	"regexp"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ var errWorkspaceExit = errors.New("workspace closed")
 
 type viewLine struct{ text, tone string }
 type workspaceView struct {
+	job       *workspaceJob
 	app       *app
 	target    string
 	info      workspaceInfo
@@ -39,6 +41,8 @@ type workspaceView struct {
 	inline    bool
 	interrupt time.Time
 	question  string
+	masked    bool
+	formRows  []viewLine
 }
 
 // Decode only Domino's text styles. Never replay captured terminal commands.
@@ -280,6 +284,9 @@ func (v *workspaceView) readLine() (string, error) {
 	dirty := true
 	lastW, lastH := screenSize()
 	for {
+		if v.collectJob() {
+			dirty = true
+		}
 		w, h := screenSize()
 		if w != lastW || h != lastH {
 			dirty = true
@@ -310,9 +317,14 @@ func (v *workspaceView) readLine() (string, error) {
 				extra = append(extra, viewLine{fmt.Sprintf("    %-15s %s", cmd[0], v.app.tr(cmd[1], cmd[2])), tone})
 			}
 			if v.question != "" {
-				extra = []viewLine{{"  " + v.question, brand}}
+				extra = append(v.formRows, viewLine{"  " + v.question, brand})
 			}
-			v.draw(line, pos, extra, "")
+			if v.masked {
+				shown := strings.Repeat("•", utf8.RuneCountInString(line))
+				v.draw(shown, len("•")*utf8.RuneCountInString(line[:pos]), extra, "")
+			} else {
+				v.draw(line, pos, extra, "")
+			}
 			dirty = false
 		}
 		ready, err := inputReady(v.input)
@@ -339,6 +351,10 @@ func (v *workspaceView) readLine() (string, error) {
 		case "\x04":
 			return "", io.EOF
 		case "\x03":
+			if v.job != nil {
+				v.job.interrupt()
+				continue
+			}
 			if line != "" {
 				line = ""
 				pos = 0
@@ -453,13 +469,19 @@ func sensitiveLine(line string) bool {
 func (v *workspaceView) execute(args []string) error {
 	foreground := false
 	switch args[0] {
-	case "traffic", "catch", "add", "set-url", "remove", "uninstall", "select", "start", "restart", "stop", "tun", "proxy":
+	case "traffic", "catch", "add", "set-url", "remove", "uninstall", "start", "restart", "stop", "tun", "proxy":
 		foreground = true
+		if (args[0] == "add" || args[0] == "set-url") && len(args) == 4 && args[2] == "--url" {
+			foreground = false
+		}
 		if len(args) > 1 && (args[0] == "tun" && args[1] == "status" || args[0] == "uninstall" && args[1] == "--dry-run" || args[0] == "proxy" && args[1] == "status") {
 			foreground = false
 		}
 	}
 	if foreground {
+		if args[0] == "traffic" {
+			v.inline = false
+		}
 		v.leave()
 		defer v.enter()
 		err := v.app.runLocal(args)
@@ -468,6 +490,10 @@ func (v *workspaceView) execute(args []string) error {
 		}
 		return err
 	}
+	// Do not terminate a settings commit halfway through on Ctrl+C.
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
 	r, w, e := os.Pipe()
 	if e != nil {
 		return e
@@ -524,6 +550,7 @@ func (a *app) ui(target string) error {
 	v.refresh()
 	v.enter()
 	defer v.leave()
+	defer v.stopJob()
 	for {
 		line, e := v.readLine()
 		v.previous = nil
@@ -567,6 +594,11 @@ func (a *app) ui(target string) error {
 			v.add(a.tr("Type to filter, ↑↓ to navigate, Enter to confirm, Ctrl+T to test latency. Ctrl+C interrupts a command or clears input.", "面板中输入筛选，↑↓ 导航，Enter 确认，Ctrl+T 测速。Ctrl+C 中断命令或清空输入。"), muted)
 			continue
 		}
+		v.collectJob()
+		if v.job != nil && !(len(words) == 2 && words[0] == "traffic" && words[1] == "--inline") {
+			v.add(a.tr("Command running. Ctrl+C to interrupt.", "命令正在执行，按 Ctrl+C 中断。"), warning)
+			continue
+		}
 		words, e = a.workspaceActions(words)
 		if e == nil && len(words) > 0 {
 			if len(words) == 2 && words[0] == "traffic" && words[1] == "--inline" {
@@ -577,6 +609,12 @@ func (a *app) ui(target string) error {
 				continue
 			}
 			v.add(a.tr("Running ", "正在执行 ")+words[0]+"…", warning)
+			if workspaceRead(words[0]) {
+				if err := v.startJob(words); err != nil {
+					v.add(err.Error(), failure)
+				}
+				continue
+			}
 			v.draw("", 0, nil, "")
 			v.events = v.events[:len(v.events)-1]
 			e = v.execute(words)

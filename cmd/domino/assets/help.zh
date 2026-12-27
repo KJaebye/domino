@@ -1,51 +1,49 @@
-
 usage: domino [USER@IP] COMMAND [ARGS] [options]
 
 捕获本机代理，并一键部署到指定 IP 的设备上，让翻墙像 domino 一样简单。
 
 positional arguments:
   COMMAND
-    language (lang)
-                   查看或保存界面语言
-    upgrade        检查或升级 Domino 软件；update 用于配置订阅
-    catch          选择并捕获外部代理配置
-    deploy         将代理部署到指定电脑
-    plan           只检查目标和源配置，不修改设备
-    status         查看服务、系统代理目标和实际出网状态
-    scan           扫描外部代理配置和 Domino 管理的代理配置
-    doctor         比较系统直连与代理 HTTPS，检查 DNS 和路由（不修改设置）
-    nodes          查看策略组、当前选择和可用节点
-    select         交互选择节点，或按名称切换节点
-    start          开启 Domino，接通系统代理
-    stop           关闭 Domino，恢复系统代理
-    restart        重启 Domino 并接通系统代理
-    logs           查看代理服务日志
-    mode           查看或设置代理模式
-    log            查看或设置日志级别；日志内容用 logs 查看
-    test           汇总全部配置的节点连通性，或查看指定配置的节点延迟
-    connections    查看连接及其规则/节点，或关闭连接
-    traffic        内嵌动态流量面板，--full 使用全屏
-    rules          分流规则管理
-    providers      节点与规则集合管理
-    tun            管理 TUN 接入，保留规则分流模式
-    shell          终端代理管理
-    ui             打开纯终端交互控制台
-    env            输出当前 shell 的代理设置，使用 eval "$(domino env)" 生效
-    completion     输出 zsh / bash 的 Tab 补全脚本
-    rollback       恢复本机或指定电脑上一次部署前的服务和环境文件
-    uninstall      卸载运行环境并清理终端接入、配置及备份
-    export         导出内核和配置，供目标电脑离线安装
-    list           查看 Domino 管理的所有代理配置
-    add            添加订阅配置
-    switch         切换本机配置
-    update         更新配置（all 表示全部在线订阅）
-    remove         删除配置
-    rename         重命名配置
-    set-url        设置订阅地址
+    language (lang)  查看或保存界面语言
+    upgrade          检查或升级 Domino 软件；update 用于配置订阅
+    catch            选择并捕获外部代理配置
+    deploy           将代理部署到指定电脑
+    plan             只检查目标和源配置，不修改设备
+    status           查看服务、系统代理目标和实际出网状态
+    scan             扫描外部代理配置和 Domino 管理的代理配置
+    doctor           比较系统直连与代理 HTTPS，检查 DNS 和路由（不修改设置）
+    nodes            查看策略组、当前选择和可用节点
+    select           交互选择节点，或按名称切换节点
+    start            开启 Domino，接通系统代理
+    stop             关闭 Domino，恢复系统代理
+    restart          重启 Domino 并接通系统代理
+    logs             查看代理服务日志
+    mode             查看或设置代理模式
+    log              查看或设置日志级别；日志内容用 logs 查看
+    test             汇总全部配置的节点连通性，或查看指定配置的节点延迟
+    connections      查看连接及其规则/节点，或关闭连接
+    traffic          内嵌动态流量面板，--full 使用全屏
+    rules            分流规则管理
+    providers        节点与规则集合管理
+    tun              管理 TUN 接入，保留规则分流模式
+    shell            终端代理管理
+    ui               打开纯终端交互控制台
+    env              输出当前 shell 的代理设置，使用 eval "$(domino env)" 生效
+    completion       输出 zsh / bash 的 Tab 补全脚本
+    rollback         恢复本机或指定电脑上一次部署前的服务和环境文件
+    uninstall        卸载运行环境并清理终端接入、配置及备份
+    export           导出内核和配置，供目标电脑离线安装
+    list             查看 Domino 管理的所有代理配置
+    add              添加订阅配置
+    switch           切换本机配置
+    update           更新配置（all 表示全部在线订阅）
+    remove           删除配置
+    rename           重命名配置
+    set-url          设置订阅地址
 
-optional arguments:
-  -h, --help       show this help message and exit
-  --version        show program's version number and exit
-  --lang {zh,en}   仅本次命令使用的语言：zh 或 en
+options:
+  -h, --help         show this help message and exit
+  --version          show program's version number and exit
+  --lang {zh,en}     仅本次命令使用的语言：zh 或 en
 
 本机：domino list；远端：domino user@host list；部署：domino user@host deploy。

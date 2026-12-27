@@ -8,6 +8,9 @@ import (
 
 func (a *app) workspaceActions(words []string) ([]string, error) {
 	var e error
+	if words[0] == "select" {
+		return a.selectMenu(words[1:])
+	}
 	if len(words) == 1 || len(words) == 2 && words[0] == "test" && words[1] == "--config" {
 		words, e = a.workspaceMenu(words[0])
 		if e != nil || len(words) == 0 {
@@ -203,4 +206,104 @@ func (a *app) providerMenu(kind string) ([]string, error) {
 		items = append(items, itemFor(label, args...))
 	}
 	return a.menu(a.tr("Providers · Enter to update", "集合 · 回车更新"), items...)
+}
+
+// Resolve the node first. A shared node then needs a separate group choice.
+func (a *app) selectMenu(args []string) ([]string, error) {
+	opts, pos, e := arguments(args, "", "group node")
+	if e != nil || len(pos) > 1 || len(pos) == 1 && opts["node"] != "" {
+		return nil, errUsage
+	}
+	query := opts["node"]
+	if len(pos) == 1 {
+		query = pos[0]
+	}
+	c, e := a.connect()
+	if e != nil {
+		return nil, e
+	}
+	defer c.client.CloseIdleConnections()
+	var live struct{ Proxies map[string]proxy }
+	if e = c.request("GET", "/proxies", nil, &live); e != nil {
+		return nil, e
+	}
+	var cfg struct{ Mode string }
+	if e = c.request("GET", "/configs", nil, &cfg); e != nil {
+		return nil, e
+	}
+	var groups []string
+	for _, g := range names(live.Proxies) {
+		p := live.Proxies[g]
+		if len(p.All) == 0 || !selectable(p.Type) {
+			continue
+		}
+		if opts["group"] != "" {
+			if g == opts["group"] {
+				groups = []string{g}
+				break
+			}
+			if !strings.Contains(strings.ToLower(g), strings.ToLower(opts["group"])) {
+				continue
+			}
+		} else if g == "GLOBAL" {
+			if cfg.Mode == "global" {
+				groups = []string{g}
+				break
+			}
+			continue
+		}
+		groups = append(groups, g)
+	}
+	if len(groups) == 0 || opts["group"] != "" && len(groups) != 1 {
+		return nil, fmt.Errorf("%s", a.tr("Specify a unique selectable group", "请填写唯一的手动策略组名称"))
+	}
+	chooseGroup := func(gs []string) (string, error) {
+		if len(gs) == 1 {
+			return gs[0], nil
+		}
+		return a.pick(a.tr("Choose group", "选择策略组"), gs)
+	}
+	if query == "" {
+		group, err := chooseGroup(groups)
+		if err != nil || group == "" {
+			return nil, err
+		}
+		return a.nodeMenu("", group)
+	}
+	eligible := map[string][]string{}
+	var matches []string
+	for _, g := range groups {
+		for _, n := range live.Proxies[g].All {
+			if !strings.Contains(strings.ToLower(n), strings.ToLower(query)) {
+				continue
+			}
+			if len(eligible[n]) == 0 {
+				matches = append(matches, n)
+			}
+			eligible[n] = append(eligible[n], g)
+		}
+	}
+	if len(eligible[query]) > 0 {
+		matches = []string{query}
+	}
+	if len(matches) == 0 {
+		return nil, fmt.Errorf("%s", a.tr("No matching node. Use /nodes to see names.", "没有匹配的节点，请用 /nodes 查看名称。"))
+	}
+	node := matches[0]
+	if len(matches) > 1 {
+		var choices []menuItem
+		for _, n := range matches {
+			choices = append(choices, itemFor(n, "select", "--node", n))
+		}
+		selected, err := a.menu(a.tr("Choose node", "选择节点"), choices...)
+		if err != nil || len(selected) == 0 {
+			return nil, err
+		}
+		node = selected[2]
+	}
+	g, err := chooseGroup(eligible[node])
+	if err != nil || g == "" {
+		return nil, err
+	}
+	return []string{"select", "--group", g, "--node", node}, nil
 }

@@ -147,12 +147,9 @@ func (a *app) menu(title string, items ...menuItem) ([]string, error) {
 		labels[i] = item.label
 	}
 	for {
-		i, key, e := a.panel(title, labels, 0, func(int) []panelAction { return nil })
+		i, key, e := a.panel(title, labels, 0, func(int) []panelAction { return nil }, items...)
 		if e != nil || key == "" {
 			return nil, e
-		}
-		if i >= 0 && key == "test" && len(items[i].args) == 5 && items[i].args[0] == "select" {
-			return []string{"test", "--node", items[i].args[4]}, nil
 		}
 		if i >= 0 && key == "select" {
 			return items[i].args, nil
@@ -232,11 +229,25 @@ func (a *app) workspaceMenu(cmd string) ([]string, error) {
 		if e != nil {
 			return nil, e
 		}
+		var updates []menuItem
 		for _, item := range s.items {
-			choices = append(choices, item.text("name"))
+			name := item.text("name")
+			if cmd == "update" {
+				if item.text("kind") == "subscription" {
+					updates = append(updates, itemFor(name, profileUpdate(name)...))
+				}
+				continue
+			}
+			if cmd == "remove" && item.text("id") == s.active {
+				continue
+			}
+			choices = append(choices, name)
 		}
 		if cmd == "update" {
-			choices = append(choices, "all")
+			if len(updates) > 0 {
+				updates = append(updates, itemFor(a.tr("Update all subscriptions", "更新全部订阅"), "update", "all"))
+			}
+			return a.menu(a.tr("Update profile", "更新配置"), updates...)
 		}
 	default:
 		return []string{cmd}, nil

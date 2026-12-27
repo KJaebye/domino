@@ -100,11 +100,23 @@ func (a *app) agentProfiles(data any) (any, error) {
 	return result, nil
 }
 
+var errPreviewProfileMissing = errors.New("profile not found")
+
 func (a *app) preview(op string, p object, write bool) (bool, error) {
 	if !write {
 		return false, nil
 	}
 	switch op {
+	case "service.rollback":
+		dir, e := a.backupDirectory(str(p["backup"]))
+		if e != nil {
+			return false, e
+		}
+		if info, err := os.Stat(filepath.Join(dir, "runtime", "cli", "domino")); err == nil && info.Mode().IsRegular() {
+			return true, nil
+		}
+		_, e = a.loadSnapshot(dir)
+		return e == nil, e
 	case "shell.on", "shell.off":
 		enabled, _, e := a.readShellPolicy(strings.TrimPrefix(op, "shell."))
 		return enabled != (op == "shell.on"), e
@@ -226,7 +238,10 @@ func (a *app) preview(op string, p object, write bool) (bool, error) {
 			}
 			return true, nil
 		}
-		if item == nil || op == "configs.remove" && item.text("id") == s.active {
+		if item == nil {
+			return false, errPreviewProfileMissing
+		}
+		if op == "configs.remove" && item.text("id") == s.active {
 			return false, errUsage
 		}
 		if op == "configs.rename" && s.find(str(p["new_name"])) != nil {

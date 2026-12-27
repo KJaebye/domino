@@ -288,6 +288,9 @@ func translateAgent(args []string, p object) (string, error) {
 	case "nodes":
 		return "nodes.list", nil
 	case "select":
+		if opts["node"] == "" || opts["group"] == "" {
+			return "", errUsage
+		}
 		return "nodes.select", nil
 	case "mode", "log":
 		if first != "" && p["value"] != nil {
@@ -600,7 +603,19 @@ func (a *app) agent(args []string) int {
 	}
 	doc := object{"schema_version": 1, "operation": nil, "target": "localhost", "operation_id": id, "revision": nil, "client": "domino", "ok": false, "changed": false, "effect": "none", "replayed": false, "data": nil, "error": nil}
 	fail := func(code string, status int) int {
-		issue := object{"code": code, "message": code, "retryable": status == 5}
+		messages := map[string]string{
+			"NOT_INSTALLED":          a.tr("Domino runtime is not installed on the target.", "目标设备未安装 Domino 运行环境。"),
+			"INVALID_ARGUMENT":       a.tr("Arguments do not match the command definition. See capabilities.", "参数与命令定义不匹配，请查看 capabilities。"),
+			"MISSING_ARGUMENT":       a.tr("Required argument missing.", "缺少必填参数。"),
+			"UNSUPPORTED_OPERATION":  a.tr("This operation is not available through the machine protocol.", "该操作尚未接入机器协议。"),
+			"SUBSCRIPTION_NOT_FOUND": a.tr("Profile not found", "未找到配置"),
+			"OPERATION_FAILED":       a.tr("Operation failed", "操作失败"),
+		}
+		message := messages[code]
+		if message == "" {
+			message = code
+		}
+		issue := object{"code": code, "message": message, "retryable": status == 5}
 		if code == "REVISION_CONFLICT" {
 			issue["details"] = object{"current_revision": doc["revision"]}
 		}
@@ -651,6 +666,17 @@ func (a *app) agent(args []string) int {
 			return fail("INVALID_ARGUMENT", 2)
 		}
 		doc["target"] = remoteHost.target
+	}
+	if len(rest) > 0 {
+		switch rest[0] {
+		case "completion", "language", "lang", "ui", "doctor", "catch", "uninstall", "env", "upgrade":
+			return fail("UNSUPPORTED_OPERATION", 3)
+		case "configs", "list":
+			if len(rest) == 3 && rest[1] == "--import-current" || len(rest) == 2 && strings.HasPrefix(rest[1], "--import-current=") {
+				doc["operation"] = "configs.snapshot"
+				return fail("UNSUPPORTED_OPERATION", 3)
+			}
+		}
 	}
 	op, err := translateAgent(rest, p)
 	definition := protocolInfo().Operations[op]
@@ -792,6 +818,12 @@ func (a *app) agent(args []string) int {
 			change, e := a.preview(op, p, write)
 			if e != nil {
 				status = 3
+				if errors.Is(e, errPreviewProfileMissing) {
+					failureCode = "SUBSCRIPTION_NOT_FOUND"
+				}
+				if op == "service.rollback" {
+					status = 8
+				}
 				return e
 			}
 			plan := object{"operation": op, "would_change": change, "dry_run": true}

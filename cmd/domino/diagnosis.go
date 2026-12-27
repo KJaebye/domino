@@ -414,7 +414,10 @@ func vergeIndex(root string) (object, error) {
 		return nil, e
 	}
 	info, e := os.Stat(index)
-	if e != nil || !info.Mode().IsRegular() || info.Size() > 2<<20 {
+	if e != nil {
+		return nil, e
+	}
+	if !info.Mode().IsRegular() || info.Size() > 2<<20 {
 		return nil, os.ErrInvalid
 	}
 	b, e := os.ReadFile(index)

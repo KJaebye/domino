@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
@@ -60,7 +61,7 @@ func panelKey(r *bufio.Reader) (string, error) {
 	}
 	return seq, nil
 }
-func (a *app) panel(title string, items []string, selected int, buttons func(int) []panelAction) (int, string, error) {
+func (a *app) panel(title string, items []string, selected int, buttons func(int) []panelAction, entries ...menuItem) (int, string, error) {
 	state, err := term.MakeRaw(0)
 	if err != nil {
 		return 0, "", err
@@ -78,6 +79,11 @@ func (a *app) panel(title string, items []string, selected int, buttons func(int
 	defer func() { v.previous = nil }()
 	action := -1
 	query := ""
+	var pending chan string
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	delays := map[int]string{}
+	testing := -1
 redraw:
 	for {
 		width, height := screenSize()
@@ -128,6 +134,9 @@ redraw:
 		}
 		for i := first; i < len(matches) && i < first+maxRows; i++ {
 			label := clean(items[matches[i]])
+			if delay := delays[matches[i]]; delay != "" {
+				label += "  ·  " + delay
+			}
 			if !strings.HasPrefix(label, "● ") && !strings.HasPrefix(label, "  ") {
 				label = "  " + label
 			}
@@ -174,6 +183,13 @@ redraw:
 		}
 		origin := v.draw(query, len(query), lines, hint)
 		for {
+			select {
+			case value := <-pending:
+				delays[testing] = value
+				pending = nil
+				continue redraw
+			default:
+			}
 			ready, err := inputReady(reader)
 			if err != nil {
 				return 0, "", err
@@ -192,7 +208,11 @@ redraw:
 		}
 		if strings.HasPrefix(k, "\033[<") {
 			var b, col, row int
-			if strings.HasSuffix(k, "m") || func() bool { _, e := fmt.Sscanf(k, "\033[<%d;%d;%dM", &b, &col, &row); return e != nil }() {
+			if _, err := fmt.Sscanf(k[:len(k)-1], "\033[<%d;%d;%d", &b, &col, &row); err != nil {
+				continue
+			}
+			release := strings.HasSuffix(k, "m")
+			if (b == 0) != release {
 				continue
 			}
 			if b == 64 {
@@ -207,7 +227,10 @@ redraw:
 				}
 				if row > origin && row <= origin+count {
 					selected = first + row - origin - 1
-					action = -1
+					if len(actions) == 0 {
+						return matches[selected], "select", nil
+					}
+					action = 0
 				}
 				continue
 			}
@@ -216,7 +239,17 @@ redraw:
 		case "\x04":
 			return -1, "", errWorkspaceExit
 		case "\x14":
-			if current >= 0 {
+			if current >= 0 && current < len(entries) && pending == nil {
+				args := entries[current].args
+				if len(args) >= 3 && args[len(args)-2] == "--node" {
+					testing = current
+					delays[current] = a.tr("Testing…", "检测中…")
+
+					pending = make(chan string, 1)
+					worker := *a
+					go func(ch chan string, node string) { ch <- worker.pickerDelay(ctx, node) }(pending, args[len(args)-1])
+				}
+			} else if current >= 0 && len(actions) > 0 {
 				return current, "test", nil
 			}
 		case "\x03", "\x1b":
@@ -291,7 +324,19 @@ func (a *app) pick(title string, items []string) (string, error) {
 		}
 	}
 }
+
+// The positional form "update all" is reserved for the bulk action.
+func profileUpdate(name string) []string {
+	if name == "all" {
+		return []string{"configs", "--update", "all"}
+	}
+	return []string{"update", name}
+}
+
 func (a *app) configPanel() error {
+	v := a.view
+	defer func() { v.formRows = nil; v.masked = false }()
+	keep := ""
 	index := 0
 	title := ""
 	for {
@@ -299,9 +344,13 @@ func (a *app) configPanel() error {
 		if e != nil {
 			return e
 		}
+		v.formRows = nil
 		var names []string
 		active := a.tr("Not initialized", "未初始化")
-		for _, item := range s.items {
+		for pos, item := range s.items {
+			if keep != "" && item.text("id") == keep {
+				index = pos
+			}
 			mark := "  "
 			if item.text("id") == s.active {
 				mark = "● "
@@ -345,6 +394,7 @@ func (a *app) configPanel() error {
 		name := ""
 		if i >= 0 {
 			name = s.items[i].text("name")
+			keep = s.items[i].text("id")
 		}
 		if key == "refresh" {
 			continue
@@ -353,9 +403,25 @@ func (a *app) configPanel() error {
 			key = "switch"
 		}
 		args := []string{key, name}
+		v.formRows = []viewLine{{"  " + clean(title), muted}}
+		for pos, label := range names {
+			if pos >= i-2 && pos <= i+2 {
+				tone := ""
+				if i == pos {
+					tone = highlight
+				}
+				v.formRows = append(v.formRows, viewLine{"  " + clean(label), tone})
+			}
+		}
 		switch key {
 		case "add", "rename", "snapshot":
-			value, e := a.workspaceInput(a.tr("Name", "名称"))
+			label := a.tr("Profile name", "配置名称")
+			if key == "rename" {
+				label = a.tr("New name", "新配置名称")
+			} else if key == "snapshot" {
+				label = a.tr("Snapshot name", "快照名称")
+			}
+			value, e := a.workspaceInput(label)
 			if e != nil {
 				return e
 			}
@@ -374,22 +440,54 @@ func (a *app) configPanel() error {
 			if confirm(a.tr("Remove ", "删除 ")+clean(name)+"?", options{}) != nil {
 				continue
 			}
+		case "update":
+			args = profileUpdate(name)
 		case "update-all":
 			args = []string{"update", "all"}
 		case "catch":
 			args = []string{"catch"}
 		}
+		if key == "add" || key == "set-url" {
+			if !validName(args[1]) {
+				title = a.tr("Invalid name", "配置名称无效")
+				continue
+			}
+			v.masked = true
+			url, err := a.workspaceInput(a.tr("HTTPS subscription URL (hidden)", "HTTPS 订阅地址（隐藏输入）"))
+			v.masked = false
+			if err != nil {
+				return err
+			}
+			if url == "" {
+				continue
+			}
+			if !validURL(url) {
+				title = a.tr("Invalid HTTPS subscription URL", "HTTPS 订阅地址无效")
+				continue
+			}
+			args = append(args, "--url", url)
+		}
+		v.formRows = nil
 		if key == "test" {
 			args = []string{"test", "--config", name}
 		}
-		if e = a.runLocal(args); e != nil {
+		if e = v.execute(args); e != nil {
 			title = clean(e.Error())
 		} else {
 			title = "✓ " + key
 		}
-		if key == "test" {
-			fmt.Print(a.tr("Press Enter", "按回车返回"))
-			bufio.NewReader(os.Stdin).ReadString('\n')
+		v.refresh()
+	}
+}
+
+func (a *app) pickerDelay(ctx context.Context, node string) string {
+	c, err := a.connect()
+	if err == nil {
+		defer c.client.CloseIdleConnections()
+		rows, err := newDelayRun(ctx).measure(c, options{"node": node, "url": "https://www.gstatic.com/generate_204"})
+		if err == nil && len(rows) == 1 && rows[0]["ok"] == true {
+			return fmt.Sprint(rows[0]["delay_ms"], " ms")
 		}
 	}
+	return a.tr("Timeout/unavailable", "超时/不可用")
 }

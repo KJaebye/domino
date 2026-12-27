@@ -242,35 +242,8 @@ func (a *app) rollback(args []string) error {
 	}
 	id := opts["backup"]
 	return a.locked(func() error {
-		if id == "" {
-			entries, err := os.ReadDir(a.backups())
-			if err != nil {
-				return err
-			}
-			var folders []os.FileInfo
-			for _, entry := range entries {
-				if !entry.IsDir() {
-					continue
-				}
-				info, err := entry.Info()
-				if err != nil {
-					return err
-				}
-				if _, err = os.Stat(filepath.Join(a.backups(), info.Name(), "files.json")); err == nil {
-					folders = append(folders, info)
-				}
-			}
-			if len(folders) == 0 {
-				return errors.New("no configuration backups")
-			}
-			sort.Slice(folders, func(i, j int) bool { return folders[i].ModTime().After(folders[j].ModTime()) })
-			id = folders[0].Name()
-		}
-		if id == "" || filepath.Base(id) != id || id == "." || id == ".." {
-			return errUsage
-		}
-		dir := filepath.Join(a.backups(), id)
-		if err := noLinks(dir); err != nil {
+		dir, err := a.backupDirectory(id)
+		if err != nil {
 			return err
 		}
 		if _, e := os.Stat(filepath.Join(dir, "runtime", "cli", "domino")); e == nil {
@@ -329,4 +302,39 @@ func (a *app) recoverConfig() error {
 		}
 	}
 	return os.Remove(pending)
+}
+
+func (a *app) backupDirectory(id string) (string, error) {
+	if id == "" {
+		entries, err := os.ReadDir(a.backups())
+		if err != nil {
+			return "", err
+		}
+		var folders []os.FileInfo
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return "", err
+			}
+			if _, err = os.Stat(filepath.Join(a.backups(), info.Name(), "files.json")); err == nil {
+				folders = append(folders, info)
+			}
+		}
+		if len(folders) == 0 {
+			return "", errors.New("no configuration backups")
+		}
+		sort.Slice(folders, func(i, j int) bool { return folders[i].ModTime().After(folders[j].ModTime()) })
+		id = folders[0].Name()
+	}
+	if id == "" || filepath.Base(id) != id || id == "." || id == ".." {
+		return "", errUsage
+	}
+	dir := filepath.Join(a.backups(), id)
+	if err := noLinks(dir); err != nil {
+		return "", err
+	}
+	return dir, nil
 }
