@@ -21,7 +21,8 @@ func printAsset(name string) error {
 		return err
 	}
 	if strings.HasPrefix(name, "help.") {
-		data = append(data, '\n')
+		printUsage(string(data))
+		return nil
 	}
 	_, err = os.Stdout.Write(data)
 	return err
@@ -37,6 +38,7 @@ type app struct {
 	lockHeld          bool
 	machine           bool
 	verbose           bool
+	view              *workspaceView
 }
 
 func newApp(home string) *app {
@@ -175,7 +177,7 @@ func (a *app) run(args []string) error {
 	}
 	if len(args) == 0 {
 		a.banner("")
-		if err := printAsset("overview." + a.tr("en", "zh")); err != nil {
+		if err := a.overview(); err != nil {
 			return err
 		}
 		if os.Getenv("DOMINO_NO_UPDATE_CHECK") != "1" {
@@ -379,7 +381,14 @@ func main() {
 			a.machine = true
 			os.Exit(a.agent(args))
 		} else {
+			spaced := terminalSpacing(args)
+			if spaced {
+				fmt.Println()
+			}
 			err = a.run(args)
+			if spaced && err == nil {
+				fmt.Println()
+			}
 		}
 	}
 

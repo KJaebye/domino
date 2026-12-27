@@ -2,9 +2,7 @@
 package main
 
 import (
-	"context"
 	"fmt"
-	"golang.org/x/term"
 	"math"
 	"strings"
 	"time"
@@ -23,128 +21,69 @@ func trafficRate(bytes float64) string {
 	return fmt.Sprintf("%.1f %s/s", bytes, units[i])
 }
 
-func (a *app) workspaceTraffic(ctx context.Context, editor *term.Terminal, inline bool, notice string) {
-	interval := 2 * time.Second
-	if inline {
-		interval = time.Second
+func humanBytes(n uint64) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
 	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	var c *controller
-	defer func() {
-		if c != nil {
-			c.client.CloseIdleConnections()
-		}
-	}()
-	var previous counters
-	var before time.Time
-	var history [][2]float64
-	for {
-		if c == nil {
-			c, _ = a.connect()
-			if c != nil {
-				c.ctx = ctx
-				c.client.Timeout = time.Second
-			}
-		}
-		var current counters
-		var label string
-		if c == nil || c.request("GET", "/connections", nil, &current) != nil {
-			if c != nil {
-				c.client.CloseIdleConnections()
-				c = nil
-			}
-			before = time.Time{}
-			history = nil
-			label = a.tr("Traffic unavailable · retrying", "流量不可用 · 正在重试")
-		} else {
-			now := time.Now()
-			if before.IsZero() {
-				label = a.tr("Sampling", "采样中")
-			} else {
-				elapsed := now.Sub(before).Seconds()
-				up, down := rate(current.UploadTotal, previous.UploadTotal, elapsed), rate(current.DownloadTotal, previous.DownloadTotal, elapsed)
-				label = fmt.Sprintf("↑ %s  ↓ %s", trafficRate(up), trafficRate(down))
-				history = append(history, [2]float64{up, down})
-				if len(history) > 80 {
-					history = history[1:]
-				}
-			}
-			label += fmt.Sprintf("  %d %s", len(current.Connections), a.tr("connections", "连接"))
-			before, previous = now, current
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		width, _, _ := term.GetSize(1)
-		if notice != "" {
-			label += " · " + notice
-		}
-		if width > 0 {
-			label = fitText(label, width-textWidth(workspacePrompt)-14)
-		}
-		editor.SetPrompt(label + "  ·  " + workspacePrompt)
-		var frame []byte
-		if inline {
-			frame = trafficFrame(current, history, width, !before.IsZero())
-		}
-		if _, e := editor.Write(frame); e != nil {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
+	return strings.TrimSuffix(trafficRate(float64(n)), "/s")
 }
-
-// Terminal.Write clears the prompt and redraws the unfinished line after
-// these three reserved rows. Keep each row short enough to avoid scrolling.
-func trafficFrame(sample counters, history [][2]float64, width int, online bool) []byte {
-	if width < 2 {
-		return nil
-	}
-	var frame strings.Builder
-	frame.WriteString("\033[3A")
-	text := ""
-	if online {
-		text = fmt.Sprintf("↑ %d B   ↓ %d B", sample.UploadTotal, sample.DownloadTotal)
-		if sample.Memory != nil {
-			text += fmt.Sprintf("   RAM %.1f MiB", float64(*sample.Memory)/(1<<20))
+func (v *workspaceView) monitor(w int) []viewLine { return v.monitorRows(w, 2, true) }
+func (v *workspaceView) monitorRows(w int, interval float64, inline bool) []viewLine {
+	a := v.app
+	var rows []viewLine
+	row := func(s, tone string) { rows = append(rows, viewLine{"  " + s, tone}) }
+	row(a.tr("Domino · Traffic monitor", "Domino · 流量监控"), "1")
+	row(fmt.Sprintf(a.tr("Only traffic through Domino · refresh every %gs · ", "仅统计经过 Domino 的流量 · 每 %g 秒刷新 · "), interval)+time.Now().Format("15:04:05"), muted)
+	rates := [2]string{"—", "—"}
+	up, down, mem, connections := "—", "—", "—", "—"
+	if v.last.IsZero() {
+		row(a.tr("Controller unavailable, retrying…", "控制接口不可用，正在重试…"), failure)
+	} else {
+		up, down = humanBytes(v.sample.UploadTotal), humanBytes(v.sample.DownloadTotal)
+		connections = fmt.Sprint(len(v.sample.Connections))
+		if v.sample.Memory != nil {
+			mem = humanBytes(*v.sample.Memory)
 		}
-		text += "   [Esc]"
-	}
-	row := func(line string) {
-		label := []rune(line)
-		if len(label) >= width {
-			label = label[:width-1]
+		if len(v.speed) > 0 {
+			row(a.tr("Monitoring live", "实时监控中"), muted)
+			for i, n := range v.speed[len(v.speed)-1] {
+				rates[i] = trafficRate(n)
+			}
+		} else {
+			row(a.tr("Sampling rates…", "正在采样速率…"), muted)
 		}
-		frame.WriteString("\033[2K" + string(label) + "\033[1E")
 	}
-	row(text)
-	for i, arrow := range []string{"↑", "↓"} {
-		if len(history) == 0 {
-			row("")
-			continue
-		}
+	row(a.tr("↑ Upload  ", "↑ 上传  ")+rates[0], success)
+	row(a.tr("↓ Download  ", "↓ 下载  ")+rates[1], brand)
+	row(a.tr("Total upload  ", "累计上传  ")+up+a.tr("    Total download  ", "    累计下载  ")+down, "")
+	row(a.tr("Active connections  ", "活跃连接  ")+connections+a.tr("    Core memory  ", "    内核内存  ")+mem, "")
+	for i, label := range []string{a.tr("Upload", "上传"), a.tr("Download", "下载")} {
 		peak := 0.0
-		for _, pair := range history {
+		for _, pair := range v.speed {
 			peak = math.Max(peak, pair[i])
 		}
-		title := fmt.Sprintf("%s %s  ", arrow, trafficRate(peak))
-		start := len(history) - width + len([]rune(title)) + 2
-		if start < 0 {
-			start = 0
-		}
-		for j := start; j < len(history); j++ {
-			level := 0
+		graph := ""
+		for _, pair := range v.speed {
+			n := 0
 			if peak > 0 {
-				level = int(math.Ceil(history[j][i] / peak * 8))
+				n = int(math.Ceil(pair[i] / peak * 8))
 			}
-			title += string([]rune(" ▁▂▃▄▅▆▇█")[level])
+			graph += string([]rune(" ▁▂▃▄▅▆▇█")[n])
 		}
-		row(title)
+		value := "—"
+		if len(v.speed) > 0 {
+			value = trafficRate(peak)
+		}
+		row(label+a.tr(" trend · peak ", "近期趋势 · 峰值 ")+value, muted)
+		if w > 6 && len([]rune(graph)) > w-6 {
+			graph = string([]rune(graph)[len([]rune(graph))-w+6:])
+		}
+		row(graph, []string{success, brand}[i])
 	}
-	return []byte(frame.String())
+	if inline {
+		row(a.tr("Esc / /traffic to close · footer refreshes every 2s", "Esc / /traffic 关闭面板 · 底部每 2 秒刷新"), muted)
+	} else {
+		row(a.tr("q / Esc / Ctrl+C to exit · totals since core startup", "q / Esc / Ctrl+C 退出 · 累计值自内核启动计数"), muted)
+	}
+	return rows
 }

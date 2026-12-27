@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"text/tabwriter"
 	"time"
 )
 
@@ -131,14 +130,14 @@ func delayCount(value any) string {
 	return fmt.Sprint(value)
 }
 func (a *app) printDelay(rows []object, s *subscriptions, summary bool, label string) {
-	w := tabwriter.NewWriter(os.Stdout, 0, 4, 3, ' ', 0)
-	defer w.Flush()
+	var table [][]string
 	if summary {
+		humanHeader(a.tr("Profile connectivity tests", "配置出网检测"), fmt.Sprintf(a.tr("%d profiles · HTTPS checks per node", "%d 个配置 · 逐节点 HTTPS 检测"), len(rows)), "32")
 		if len(rows) == 0 {
 			fmt.Println(a.tr("No profiles. Use domino catch or domino add first.", "配置库为空，请先用 domino catch 或 domino add 添加配置。"))
 			return
 		}
-		fmt.Fprintln(w, a.tr("Profile\tTotal\tAvailable\tTimeout/unavailable\tStatus", "配置名称\t节点总数\t可用\t超时/不可用\t检测状态"))
+		headers := strings.Split(a.tr("Profile\tTotal\tAvailable\tTimeout/unavailable\tStatus", "配置名称\t节点总数\t可用\t超时/不可用\t检测状态"), "\t")
 		for _, row := range rows {
 			name := clean(str(row["name"]))
 			if row["active"] == true {
@@ -148,10 +147,12 @@ func (a *app) printDelay(rows []object, s *subscriptions, summary bool, label st
 			if status == "" {
 				status = a.tr("Tested", "已检测")
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", name, delayCount(row["total"]), delayCount(row["available"]), delayCount(row["unavailable"]), status)
+			table = append(table, []string{name, delayCount(row["total"]), delayCount(row["available"]), delayCount(row["unavailable"]), status})
 		}
+		humanTable(headers, table)
 		return
 	}
+	fmt.Println(heading(a.tr("Node latency", "节点测速")))
 	current := ""
 	for _, item := range s.items {
 		if item.text("id") == s.active {
@@ -181,7 +182,7 @@ func (a *app) printDelay(rows []object, s *subscriptions, summary bool, label st
 		}
 	}
 	fmt.Printf(a.tr("%d nodes · %d available · %d unavailable\n", "%d 节点 · %d 可用 · %d 超时/不可用\n"), len(rows), ok, len(rows)-ok)
-	fmt.Fprintln(w, a.tr("Node\tLatency", "节点名称\t延迟"))
+	fmt.Println()
 	for _, row := range rows {
 		key := str(row["name"])
 		name := clean(key)
@@ -192,6 +193,7 @@ func (a *app) printDelay(rows []object, s *subscriptions, summary bool, label st
 		if row["ok"] == true {
 			delay = fmt.Sprint(row["delay_ms"], " ms")
 		}
-		fmt.Fprintf(w, "%s\t%s\n", name, delay)
+		table = append(table, []string{name, delay})
 	}
+	humanTable([]string{a.tr("Node", "节点名称"), a.tr("Latency", "延迟")}, table)
 }

@@ -1,0 +1,162 @@
+[
+  [
+    "/language",
+    "Switch between Chinese and English",
+    "切换中英文界面"
+  ],
+  [
+    "/nodes",
+    "Active profile, proxy paths and nodes",
+    "当前配置、代理链路和节点"
+  ],
+  [
+    "/select",
+    "Select a node by name or keyword",
+    "按名称或关键词选择节点"
+  ],
+  [
+    "/catch",
+    "Select profiles or capture all",
+    "选择配置或捕获全部"
+  ],
+  [
+    "/mode",
+    "Rule / global / direct mode",
+    "规则 / 全局 / 直连模式"
+  ],
+  [
+    "/doctor",
+    "Diagnose native and proxy connectivity, optionally for a specific HTTPS URL",
+    "诊断系统直连与代理，支持指定 HTTPS 地址"
+  ],
+  [
+    "/status",
+    "Check service and real HTTPS connectivity",
+    "检查服务和真实 HTTPS 出网"
+  ],
+  [
+    "/test",
+    "Choose all profiles, one profile or a node to test",
+    "选择全部配置、单个配置或节点检测"
+  ],
+  [
+    "/scan",
+    "Scan target profiles and proxy connectivity",
+    "扫描当前目标的配置和代理入口出网"
+  ],
+  [
+    "/traffic",
+    "Choose inline or full-screen traffic dashboard",
+    "选择内嵌或全屏动态流量面板"
+  ],
+  [
+    "/connections",
+    "View or choose connections to close",
+    "查看或选择关闭连接"
+  ],
+  [
+    "/rules",
+    "View, add or choose custom rules to remove",
+    "查看、添加或选择删除自定义规则"
+  ],
+  [
+    "/providers",
+    "Choose node / rule providers",
+    "选择节点 / 规则集合"
+  ],
+  [
+    "/list",
+    "View profiles and management panel",
+    "查看配置与管理面板"
+  ],
+  [
+    "/add",
+    "Add profile",
+    "添加配置"
+  ],
+  [
+    "/switch",
+    "Switch profile",
+    "切换配置"
+  ],
+  [
+    "/update",
+    "Update a profile or all",
+    "更新配置或 all"
+  ],
+  [
+    "/remove",
+    "Remove a profile",
+    "删除配置"
+  ],
+  [
+    "/rename",
+    "Rename a profile",
+    "重命名配置"
+  ],
+  [
+    "/set-url",
+    "Change subscription URL",
+    "修改订阅地址"
+  ],
+  [
+    "/refresh",
+    "Refresh status and traffic now",
+    "立即刷新状态和流量"
+  ],
+  [
+    "/logs",
+    "Recent core logs",
+    "最近的内核日志"
+  ],
+  [
+    "/log",
+    "Show or set log level",
+    "查看或设置日志级别"
+  ],
+  [
+    "/shell",
+    "Terminal proxy: on / off / status",
+    "终端代理：开启 / 关闭 / 状态"
+  ],
+  [
+    "/start",
+    "Start Domino and connect the system proxy",
+    "开启 Domino，接通系统代理"
+  ],
+  [
+    "/tun",
+    "TUN 接入：开启 / 关闭 / 状态",
+    "TUN 接入：开启 / 关闭 / 状态"
+  ],
+  [
+    "/stop",
+    "Stop Domino and restore the system proxy",
+    "关闭 Domino，恢复系统代理"
+  ],
+  [
+    "/restart",
+    "Restart and reconnect the system proxy",
+    "重启并重新接通系统代理"
+  ],
+  [
+    "/uninstall",
+    "Preview or uninstall runtime, profiles and terminal integration",
+    "预览或卸载运行环境，清理配置与终端接入"
+  ],
+  [
+    "/help",
+    "Commands and shortcuts",
+    "命令与快捷键"
+  ],
+  [
+    "/clear",
+    "Clear this session's event history",
+    "清空本次操作记录"
+  ],
+  [
+    "/exit",
+    "Exit the workspace; exit or Ctrl+D also works",
+    "退出界面，也可输入 exit 或按 Ctrl+D"
+  ]
+]

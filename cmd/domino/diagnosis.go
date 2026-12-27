@@ -115,12 +115,13 @@ func (a *app) doctor(args []string) error {
 	if opts["json"] != "" {
 		return output(result)
 	}
+	humanHeader(a.tr("Connectivity diagnostics", "连通性诊断"), "", "")
 	for i, row := range []object{direct, proxy} {
 		label := []string{a.tr("Direct", "直连"), a.tr("Proxy", "代理")}[i]
 		if row["reachable"] == true {
-			fmt.Println(label, "HTTP", row["http_status"])
+			fmt.Println("  "+style(label, "2"), style(fmt.Sprint("HTTP ", row["http_status"]), "32"))
 		} else {
-			fmt.Println(label, row["failure_stage"])
+			fmt.Println("  "+style(label, "2"), style(str(row["failure_stage"]), "31"))
 		}
 	}
 	if a.verbose || opts["verbose"] != "" {
@@ -341,7 +342,7 @@ func (a *app) scan(args []string) error {
 	wg.Wait()
 	single := opts["source"] != "" && !a.machine
 	if opts["json"] == "" {
-		fmt.Println(a.tr("Profile scan", "配置扫描"))
+		humanHeader(a.tr("Profile scan", "配置扫描"), "", "")
 		external := len(rows)
 		for _, row := range rows {
 			if row["source"] == "domino" {

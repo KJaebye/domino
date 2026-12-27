@@ -21,6 +21,7 @@ import (
 )
 
 type controller struct {
+	owner   *app
 	Address string `json:"external-controller"`
 	Secret  string `json:"secret"`
 	client  *http.Client
@@ -28,7 +29,7 @@ type controller struct {
 }
 
 func (a *app) connect() (*controller, error) {
-	c := &controller{}
+	c := &controller{owner: a}
 	if err := read(filepath.Join(a.data, "config.json"), c); err != nil {
 		return nil, err
 	}
@@ -142,13 +143,7 @@ func (a *app) option(c *controller, key, value string, machine bool) error {
 		if machine {
 			return output(object{key: current})
 		}
-		for _, choice := range choices {
-			mark := " "
-			if current == choice {
-				mark = "●"
-			}
-			fmt.Println(mark, choice)
-		}
+		a.showOption(key, current, choices, false)
 		return nil
 	}
 	valid := false
@@ -186,7 +181,7 @@ func (a *app) option(c *controller, key, value string, machine bool) error {
 	if machine {
 		return output(object{key: value, "persisted": true})
 	}
-	fmt.Println(key, value)
+	a.showOption(key, value, choices, true)
 	return nil
 }
 

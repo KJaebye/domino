@@ -90,7 +90,8 @@ func TestWorkspaceTerminal(t *testing.T) {
 	send, expect, master := startTerminal(t, cmd)
 	expect(workspacePrompt)
 	send("/mode direct\r")
-	expect("\r\nmode direct")
+	expect("Current mode")
+	expect("Direct mode")
 	expect(workspacePrompt)
 	if !direct.Load() {
 		t.Fatal("local mode change not applied")
@@ -106,23 +107,22 @@ func TestWorkspaceTerminal(t *testing.T) {
 	send("\x1b")
 	expect(workspacePrompt)
 	send("/rules\r")
-	expect("Runtime rules")
+	expect("Show runtime rules")
 	send("\x1b")
 	expect(workspacePrompt)
 	send("/uninstall\r")
-	expect("Preview changes")
+	expect("Preview cleanup")
 	send("\x1b")
 	expect(workspacePrompt)
 	send("/traffic --inline\r")
 	expect("Sampling")
 	send("/hel")
-	expect("KiB/s")
+	expect("Monitoring live")
 	send("p\r")
-	expect("Workspace commands")
+	expect("Type to filter, ↑↓")
 	expect(workspacePrompt)
-	expect("[Esc]")
 	send("\x1b")
-	expect("\033[3A\033[J")
+	expect("\033[2K")
 	expect(workspacePrompt)
 	send("/nodes\r")
 	expect("Group")
@@ -198,17 +198,20 @@ func TestWorkspaceFrame(t *testing.T) {
 	mem := uint64(5 << 20)
 	sample := counters{Memory: &mem, UploadTotal: 20, DownloadTotal: 99}
 	history := [][2]float64{{0, 0}, {1, 2}, {10, 1024}}
-	frame := string(trafficFrame(sample, history, 100, true))
-	for _, v := range []string{"5.0 MiB", "1.0 KiB/s", "10.0 B/s", "99 B", "▁█"} {
-		if !strings.Contains(frame, v) {
-			t.Errorf("missing %q", v)
+	v := workspaceView{app: newApp(t.TempDir()), sample: sample, speed: history, last: time.Now()}
+	v.app.zh = false
+	for w := 0; w <= 100; w++ {
+		var frame strings.Builder
+		for _, line := range v.monitor(w) {
+			frame.WriteString(line.text)
 		}
-	}
-	if strings.Count(frame, "\033[1E") != 3 || strings.Contains(string(trafficFrame(sample, nil, 100, false)), "0 B") {
-		t.Fatal("unexpected graph layout or fake traffic")
-	}
-	for i := 0; i < 40; i++ {
-		trafficFrame(sample, history, i, true)
+		if w == 100 {
+			for _, value := range []string{"5.0 MiB", "1.0 KiB/s", "10.0 B/s", "99 B", "▁█", "Esc / /traffic"} {
+				if !strings.Contains(frame.String(), value) {
+					t.Errorf("missing %q in %s", value, frame.String())
+				}
+			}
+		}
 	}
 }
 
@@ -216,9 +219,15 @@ func TestWorkspaceLayout(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	a := newApp(t.TempDir())
 	info := workspaceInfo{location: "localhost", mode: "rule", name: strings.Repeat("配置A", 100), state: "Online", port: 17897, online: true, groups: 3, nodes: 7}
-	for _, size := range [][2]int{{100, 30}, {80, 10}, {40, 36}, {21, 9}} {
+	for _, size := range [][2]int{{100, 30}, {60, 30}, {80, 10}, {40, 36}, {21, 9}} {
 		lines := a.workspaceHeader(info, size[0], size[1])
-		if len(lines) != 2 && len(lines) != 3 || !strings.Contains(lines[len(lines)-1], "Online") {
+		want := 2
+		if size[0] >= 76 && size[1] >= 22 {
+			want = 5
+		} else if size[0] >= 48 && size[1] >= 28 {
+			want = 9
+		}
+		if len(lines) != want || !strings.Contains(strings.Join(lines, "\n"), "Online") {
 			t.Fatal(lines)
 		}
 		for _, line := range lines {
@@ -269,7 +278,10 @@ func startTerminal(t *testing.T, cmd *exec.Cmd) (func(string), func(string), *os
 				continue
 			}
 			if err != nil || time.Now().After(deadline) {
-				t.Fatalf("expected %q, %v, got %.420q", pattern, err, pending)
+				if len(pending) > 1300 {
+					pending = pending[len(pending)-1300:]
+				}
+				t.Fatalf("expected %q, %v, got %q", pattern, err, pending)
 			}
 			if n == 0 {
 				continue
@@ -291,4 +303,43 @@ func startTerminal(t *testing.T, cmd *exec.Cmd) (func(string), func(string), *os
 	}
 
 	return send, expect, master
+}
+
+func TestWorkspaceTerminalPresentation(t *testing.T) {
+	cli := isolatedCLI(t)
+	for _, tc := range []struct {
+		lang        string
+		plain, json bool
+	}{{"en", false, false}, {"zh", false, false}, {"en", true, false}, {"en", false, true}} {
+		args := []string{"--lang", tc.lang}
+		if tc.json {
+			args = append(args, "list", "--json")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, cli.path, args...)
+		cmd.Env = []string{"HOME=" + cli.home, "TERM=xterm-256color", "DOMINO_NO_UPDATE_CHECK=1", "PATH=/nonexistent"}
+		if tc.plain {
+			cmd.Env = append(cmd.Env, "NO_COLOR=1")
+		}
+		_, _, master := startTerminal(t, cmd)
+		data, _ := io.ReadAll(master)
+		master.Close()
+		if err := cmd.Wait(); err != nil {
+			t.Fatal(err)
+		}
+		s := string(data)
+		if tc.json {
+			if !json.Valid(data) || strings.Contains(s, "\x1b") || strings.HasPrefix(s, "\r\n") {
+				t.Fatal("decorated machine output")
+			}
+			continue
+		}
+		if !strings.HasPrefix(s, "\r\n") || !strings.HasSuffix(s, "\r\n\r\n") || !strings.Contains(s, "▉") {
+			t.Fatalf("missing spacing or logo, length %d", len(s))
+		}
+		if tc.plain && strings.Contains(s, "\x1b") || !tc.plain && (!strings.Contains(s, "38;2;105;201;181") || !strings.Contains(s, "1;36m")) {
+			t.Fatalf("unexpected palette %+v", tc)
+		}
+	}
 }

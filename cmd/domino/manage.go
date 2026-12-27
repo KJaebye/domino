@@ -159,7 +159,7 @@ func (c *controller) nodes(opts options) error {
 				return errors.New("selection not confirmed")
 			}
 		}
-		fmt.Println(clean(group), "→", clean(node))
+		humanHeader(c.owner.tr("Node selection", "节点选择"), "● "+clean(group)+" → "+clean(node), "32")
 		return nil
 	}
 	var config struct{ Mode string }
@@ -191,18 +191,72 @@ func (c *controller) nodes(opts options) error {
 	if opts["json"] != "" {
 		return output(object{"mode": config.Mode, "groups": groups, "nodes": nodes})
 	}
+	a := c.owner
+	mode := map[string]string{"rule": a.tr("Rule mode", "规则模式"), "global": a.tr("Global mode", "全局模式"), "direct": a.tr("Direct mode", "直连模式")}[config.Mode]
+	humanHeader(a.tr("Nodes", "节点"), fmt.Sprintf(a.tr("%s  ·  %d groups  ·  %d nodes", "%s  ·  %d 策略组  ·  %d 节点"), mode, len(groups), len(nodes)), "32")
+	details := [][2]string{{a.tr("Current profile", "当前配置"), a.profileLabel()}}
+	used := map[string][]string{}
 	for _, g := range groups {
-		current := "—"
+		name := str(g["name"])
 		if selected := g["current"].(*string); selected != nil {
-			current = clean(*selected)
-		}
-		fmt.Println(clean(g["name"].(string)), "→", current)
-		for _, member := range g["choices"].([]string) {
-			fmt.Println("  ", clean(member))
+			used[*selected] = append(used[*selected], name)
+			chain := []string{name}
+			visited := map[string]bool{name: true}
+			for node := *selected; !visited[node]; {
+				chain = append(chain, node)
+				visited[node] = true
+				next := result.Proxies[node].Now
+				if next == nil {
+					break
+				}
+				node = *next
+			}
+			label := ""
+			if len(details) == 1 {
+				label = a.tr("Current proxy", "当前代理")
+				if group != "" {
+					label = a.tr("Group selection", "组内当前选择")
+				}
+			}
+			if group != "" || g["selectable"] == true || len(groups) == 1 {
+				details = append(details, [2]string{label, strings.Join(chain, " → ")})
+			}
 		}
 	}
-	for _, n := range nodes {
-		fmt.Println(clean(n["name"].(string)), clean(n["type"].(string)))
+	if len(details) == 1 {
+		details = append(details, [2]string{a.tr("Current proxy", "当前代理"), a.tr("Unknown", "无法确定")})
+	}
+	humanRows(details...)
+	if group != "" {
+		fmt.Println()
+		for _, choice := range result.Proxies[group].All {
+			if len(used[choice]) > 0 {
+				fmt.Println(style("  * "+clean(choice), "32"))
+			} else {
+				fmt.Println("    " + clean(choice))
+			}
+		}
+	}
+	if len(nodes) > 0 {
+		fmt.Println()
+		headers := []string{a.tr("Node name", "节点名称"), a.tr("Protocol", "协议")}
+		if a.verbose {
+			headers = append(headers, a.tr("Selected by", "当前选中该节点的策略组"))
+		}
+		table := [][]string{}
+		for _, node := range nodes {
+			name := str(node["name"])
+			mark := "  "
+			if len(used[name]) > 0 {
+				mark = "* "
+			}
+			row := []string{mark + name, str(node["type"])}
+			if a.verbose {
+				row = append(row, strings.Join(used[name], "、"))
+			}
+			table = append(table, row)
+		}
+		humanTable(headers, table)
 	}
 	return nil
 }
@@ -239,6 +293,9 @@ func (c *controller) connections(opts options) error {
 		return err
 	}
 	rows := []object{}
+	if opts["json"] == "" {
+		humanHeader(c.owner.tr("Connections", "连接"), fmt.Sprintf(c.owner.tr("%d active connections", "%d 个活跃连接"), len(data.Connections)), "32")
+	}
 	for _, item := range data.Connections {
 		meta, _ := item["metadata"].(map[string]any)
 		host, _ := meta["host"].(string)
@@ -251,7 +308,7 @@ func (c *controller) connections(opts options) error {
 		}
 		rows = append(rows, row)
 		if opts["json"] == "" {
-			fmt.Println(clean(fmt.Sprint(row["id"], " ", host, ":", row["port"], " ", row["rule"], " ", row["chains"])))
+			fmt.Println("  " + clean(fmt.Sprint(row["id"], " ", host, ":", row["port"], " ", row["rule"], " ", row["chains"])))
 		}
 	}
 	if opts["json"] != "" {
@@ -291,10 +348,13 @@ func (c *controller) rules(opts options) error {
 	if opts["json"] != "" {
 		return output(object{"rules": rows, "total": total})
 	}
+	a := c.owner
+	humanHeader(a.tr("Routing rules", "分流规则"), fmt.Sprintf(a.tr("%d matches  ·  showing %d", "%d 条匹配  ·  显示 %d 条"), total, len(rows)), "32")
+	var table [][]string
 	for _, row := range rows {
-		fmt.Println(clean(fmt.Sprint(row["type"], " ", row["payload"], " → ", row["proxy"])))
+		table = append(table, []string{str(row["type"]), str(row["payload"]), str(row["proxy"])})
 	}
-	fmt.Printf("%d / %d\n", len(rows), total)
+	humanTable([]string{a.tr("Type", "类型"), a.tr("Match", "匹配内容"), a.tr("Policy", "策略")}, table)
 	return nil
 }
 
@@ -338,13 +398,21 @@ func (c *controller) providers(opts options) error {
 			count = len(items)
 		}
 		rows = append(rows, object{"name": name, "count": count, "type": item["type"], "vehicleType": item["vehicleType"], "updatedAt": item["updatedAt"]})
-		if opts["json"] == "" {
-			fmt.Println(clean(fmt.Sprint(name, " ", count, " ", item["vehicleType"], " ", item["updatedAt"])))
-		}
 	}
 	if opts["json"] != "" {
 		return output(rows)
 	}
+	a := c.owner
+	title := a.tr("Node providers", "节点集合")
+	if opts["kind"] == "rule" {
+		title = a.tr("Rule providers", "规则集合")
+	}
+	humanHeader(title, fmt.Sprintf(a.tr("%d providers", "%d 个集合"), len(rows)), "32")
+	var table [][]string
+	for _, row := range rows {
+		table = append(table, []string{str(row["name"]), fmt.Sprint(row["count"]), str(row["vehicleType"]), str(row["updatedAt"])})
+	}
+	humanTable([]string{a.tr("Name", "名称"), a.tr("Count", "数量"), a.tr("Type", "类型"), a.tr("Updated", "更新时间")}, table)
 	return nil
 }
 

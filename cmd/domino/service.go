@@ -227,7 +227,8 @@ func (a *app) serviceCommand(action string, args []string) error {
 				return err
 			}
 		}
-		fmt.Println("Domino", action, "✓")
+		summary := map[string]string{"start": a.tr("● Started", "● 已开启"), "stop": a.tr("● Stopped", "● 已关闭"), "restart": a.tr("● Restarted", "● 已重启")}
+		humanHeader(a.tr("Runtime status", "运行状态"), summary[action], "32")
 		return nil
 	})
 }

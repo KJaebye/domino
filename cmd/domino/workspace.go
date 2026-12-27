@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 )
@@ -115,7 +116,16 @@ func workspaceArgs(line string) ([]string, error) {
 	return words, nil
 }
 
-func workspaceInput(label string) (string, error) {
+func (a *app) workspaceInput(label string) (string, error) {
+	if v := a.view; v != nil {
+		v.question = label
+		defer func() { v.question = ""; v.previous = nil }()
+		value, e := v.readLine()
+		if e == io.EOF {
+			e = errWorkspaceExit
+		}
+		return strings.TrimSpace(value), e
+	}
 	fmt.Print(label, " › ")
 	value, e := bufio.NewReader(os.Stdin).ReadString('\n')
 	return strings.TrimSpace(value), e
@@ -154,20 +164,60 @@ func (a *app) workspaceMenu(cmd string) ([]string, error) {
 	switch cmd {
 	case "list":
 		return nil, a.configPanel()
-	case "scan":
-		return a.menu(cmd, itemFor(a.tr("Scan all profiles", "扫描全部配置"), cmd), itemFor(a.tr("Enter a file path", "指定配置文件路径"), cmd, "--source"))
+	case "language":
+		return a.menu(a.tr("Interface language", "界面语言"),
+			itemFor("English (en)", cmd, "en"),
+			itemFor("简体中文 (zh)", cmd, "zh"))
 	case "catch":
-		return a.menu(cmd, itemFor(a.tr("Choose a profile", "选择外部配置"), cmd, "--choose"), itemFor(a.tr("Capture all profiles", "捕获全部配置"), cmd, "all"))
+		return a.menu(a.tr("Capture external profiles", "捕获外部配置"),
+			itemFor(a.tr("Select an external profile", "选择一个外部配置"), cmd, "--choose"),
+			itemFor(a.tr("All profiles · duplicates skipped automatically", "全部配置 · 重复项自动跳过"), cmd, "all"))
+	case "scan":
+		return a.menu(a.tr("Scan profiles", "扫描配置"),
+			itemFor(a.tr("Scan all external and Domino profiles", "扫描全部外部配置与 Domino 配置"), cmd),
+			itemFor(a.tr("Specify profile file path", "指定配置文件路径"), cmd, "--source"))
 	case "traffic":
-		return a.menu(cmd, itemFor(a.tr("Toggle inline traffic", "开关内嵌流量监控"), cmd, "--inline"), itemFor(a.tr("Full screen", "全屏监控"), cmd, "--full"))
+		toggle := a.tr("Open inline live dashboard", "打开内嵌动态面板")
+		if a.view != nil && a.view.inline {
+			toggle = a.tr("Close inline dashboard", "关闭内嵌面板")
+		}
+		return a.menu(a.tr("Live traffic dashboard", "动态流量面板"),
+			itemFor(toggle, cmd, "--inline"),
+			itemFor(a.tr("Open full-screen dashboard · q returns", "打开独立全屏面板 · q 返回"), cmd, "--full"))
 	case "connections":
-		return a.menu(cmd, itemFor(a.tr("Active connections", "查看活跃连接"), cmd), itemFor(a.tr("Close one connection", "选择关闭一个连接"), cmd, "--choose"), itemFor(a.tr("Close all connections", "关闭全部连接"), cmd, "--all"))
+		return a.menu(a.tr("Connection management", "连接管理"),
+			itemFor(a.tr("Show active connections", "查看活跃连接"), cmd),
+			itemFor(a.tr("Choose a connection to close", "选择关闭一个连接"), cmd, "--choose"),
+			itemFor(a.tr("Close all active connections", "关闭全部活跃连接"), cmd, "--all"))
 	case "rules":
-		return a.menu(cmd, itemFor(a.tr("Runtime rules", "运行规则"), cmd, "--limit", "20"), itemFor(a.tr("Custom rules", "自定义规则"), cmd, "--custom"), itemFor(a.tr("Search", "搜索规则"), cmd, "--search"), itemFor(a.tr("Add", "新增规则"), cmd, "add"), itemFor(a.tr("Remove", "删除规则"), cmd, "remove"))
+		return a.menu(a.tr("Routing rules", "分流规则"),
+			itemFor(a.tr("Show runtime rules", "查看运行规则"), cmd, "--limit", "20"),
+			itemFor(a.tr("Show custom rules", "查看自定义规则"), cmd, "--custom"),
+			itemFor(a.tr("Search runtime rules", "搜索运行规则"), cmd, "--search"),
+			itemFor(a.tr("Add a custom rule", "添加自定义规则"), cmd, "add"),
+			itemFor(a.tr("Choose a custom rule to remove", "选择删除自定义规则"), cmd, "remove"))
 	case "providers":
-		return a.menu(cmd, itemFor(a.tr("Proxy providers", "节点集合"), cmd, "--kind", "proxy"), itemFor(a.tr("Rule providers", "规则集合"), cmd, "--kind", "rule"))
+		return a.menu(a.tr("Select provider type", "选择集合类型"),
+			itemFor(a.tr("Node providers · proxy", "节点集合 · proxy"), cmd, "--kind", "proxy"),
+			itemFor(a.tr("Rule providers · rule", "规则集合 · rule"), cmd, "--kind", "rule"))
+	case "shell":
+		return a.menu(a.tr("Terminal proxy", "终端代理"),
+			itemFor(a.tr("on · Use Domino in the terminal", "on · 在终端中使用 Domino 代理"), cmd, "on"),
+			itemFor(a.tr("off · Restore previous proxy settings", "off · 恢复原代理设置"), cmd, "off"),
+			itemFor(a.tr("status · Show port and environment variables", "status · 查看端口和环境变量"), cmd, "status"))
+	case "tun":
+		return a.menu("TUN",
+			itemFor("on · TUN", cmd, "on"),
+			itemFor("off · TUN", cmd, "off"),
+			itemFor("status · TUN", cmd, "status"))
+	case "proxy":
+		return a.menu(a.tr("System proxy", "系统代理"),
+			itemFor(a.tr("Enable Domino system proxy", "开启 Domino 系统代理"), cmd, "on"),
+			itemFor(a.tr("Restore previous system proxy settings", "恢复此前的系统代理设置"), cmd, "off"))
 	case "uninstall":
-		return a.menu(cmd, itemFor(a.tr("Preview changes", "预览清理范围"), cmd, "--dry-run"), itemFor(a.tr("Uninstall and delete profiles after confirmation", "确认后卸载并删除配置"), cmd, "--confirm"))
+		return a.menu(a.tr("Uninstall Domino", "卸载 Domino"),
+			itemFor(a.tr("Preview cleanup without changes", "预览清理范围（不修改）"), cmd, "--dry-run"),
+			itemFor(a.tr("Uninstall runtime, profiles and backups (confirmation required)", "卸载运行环境并删除配置、备份（需确认）"), cmd, "--confirm"))
 	case "test":
 		return a.testPicker()
 	}
@@ -175,10 +225,6 @@ func (a *app) workspaceMenu(cmd string) ([]string, error) {
 	switch cmd {
 	case "mode":
 		choices = []string{"rule", "global", "direct"}
-	case "shell", "tun", "proxy":
-		choices = []string{"status", "on", "off"}
-	case "language":
-		choices = []string{"zh", "en"}
 	case "log":
 		choices = []string{"debug", "info", "warning", "error", "silent"}
 	case "switch", "rename", "remove", "update", "set-url":
@@ -211,15 +257,20 @@ func (a *app) workspaceMenu(cmd string) ([]string, error) {
 			}
 			c.client.CloseIdleConnections()
 		}
+		labels := map[string]string{"rule": a.tr("Rule mode    Select outbound by routing rules", "规则模式  按分流规则选择出口"), "global": a.tr("Global mode  Use the current GLOBAL selection", "全局模式  使用 GLOBAL 当前选择"), "direct": a.tr("Direct mode  Connect directly to destinations", "直连模式  直接连接目标"), "debug": a.tr("Debug    debug", "调试  debug"), "info": a.tr("Info     info", "信息  info"), "warning": a.tr("Warning  warning", "警告  warning"), "error": a.tr("Error    error", "错误  error"), "silent": a.tr("Silent   silent", "静默  silent")}
 		var items []menuItem
 		for _, choice := range choices {
 			prefix := "  "
 			if choice == current {
 				prefix = "● "
 			}
-			items = append(items, itemFor(prefix+choice, cmd, "--set", choice))
+			items = append(items, itemFor(prefix+labels[choice], cmd, "--set", choice))
 		}
-		return a.menu(cmd, items...)
+		title := a.tr("Select proxy mode", "选择运行模式")
+		if cmd == "log" {
+			title = a.tr("Log level", "日志级别")
+		}
+		return a.menu(title, items...)
 	}
 	choice, e := a.pick(cmd, choices)
 	if e != nil || choice == "" {
@@ -237,11 +288,11 @@ func (a *app) testPicker() ([]string, error) {
 	if e != nil {
 		return nil, e
 	}
-	choices := []menuItem{itemFor(a.tr("All profiles · summary", "全部配置 · 汇总"), "test", "--all")}
+	choices := []menuItem{itemFor(a.tr("All profiles · summarize available/unavailable nodes", "全部配置 · 汇总可用/不可用节点"), "test", "--all")}
 	for _, item := range s.items {
 		name := item.text("name")
 		choices = append(choices, itemFor(name, "test", "--config", name))
 	}
-	choices = append(choices, itemFor(a.tr("Current profile · group", "当前配置 · 策略组"), "test", "--group"), itemFor(a.tr("Current profile · node", "当前配置 · 节点"), "test", "--node"))
-	return a.menu(a.tr("Latency", "延迟测试"), choices...)
+	choices = append(choices, itemFor(a.tr("Active profile · select a group to test", "当前配置 · 选择策略组检测"), "test", "--group"), itemFor(a.tr("Active profile · select a node to test", "当前配置 · 选择单个节点检测"), "test", "--node"))
+	return a.menu(a.tr("Test profile nodes · select a profile", "检测配置节点 · 选择配置"), choices...)
 }

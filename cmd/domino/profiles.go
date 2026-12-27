@@ -114,29 +114,57 @@ func (a *app) list(machine bool) error {
 	if machine {
 		return output(object{"active": active, "current_source": source, "configs": rows})
 	}
-	fmt.Printf("Domino  ·  %s\n  %s  %s\n\n", a.tr("Profiles", "配置列表"), a.tr("Current", "当前配置"), clean(source))
-	for _, p := range registry.Items {
-		mark := " "
-		if p.ID != "" && p.ID == marker.ID {
-			mark = "●"
-		}
-		fmt.Printf("  %s %-18s", mark, clean(p.Name))
-		if p.Nodes != nil {
-			fmt.Printf(" %d %s", *p.Nodes, a.tr("nodes", "节点"))
-		}
-		if usage := p.summary(); usage != nil {
-			fmt.Printf("  %.2f / %.2f GiB", float64(usage["used_bytes"].(uint64))/(1<<30), float64(*p.Usage.Total)/(1<<30))
-			if usage["stale"] == true {
-				fmt.Print(a.tr(" (cached)", "（缓存）"))
-			}
-		}
-		if p.Checked != nil && p.summary() == nil {
-			fmt.Print(a.tr(" Usage unavailable", " 未提供流量"))
-		}
-		fmt.Println()
+	humanHeader(a.tr("Profiles", "配置"), fmt.Sprintf(a.tr("%d profiles · subscriptions / snapshots", "%d 个配置 · 在线订阅 / 快照"), len(rows)), "32")
+	if active == nil && len(rows) == 0 {
+		source = a.tr("Add a subscription", "待添加订阅")
 	}
-	if len(rows) == 0 {
-		fmt.Println(a.tr("  domino add \"Name\"", "  domino add \"名称\""))
+	details := [][2]string{{a.tr("Current profile", "当前配置"), source}}
+	headers := []string{a.tr("Profile", "配置名称"), a.tr("Type", "类型"), a.tr("Nodes", "节点"), a.tr("Usage / total", "套餐已用 / 总量")}
+	if a.verbose {
+		headers = append(headers, a.tr("Usage updated", "流量更新"), a.tr("Source", "来源"))
+	}
+	var table [][]string
+	for i, p := range registry.Items {
+		mark := "  "
+		if p.ID != "" && p.ID == marker.ID {
+			mark = "● "
+		}
+		kind := a.tr("Snapshot", "配置快照")
+		if p.Kind == "subscription" {
+			kind = a.tr("Subscription", "在线订阅")
+		}
+		count := "—"
+		if p.Nodes != nil {
+			count = fmt.Sprint(*p.Nodes)
+		}
+		usage := "—"
+		if u := p.summary(); u != nil {
+			usage = humanBytes(u["used_bytes"].(uint64)) + " / " + humanBytes(*p.Usage.Total)
+			if u["stale"] == true {
+				usage += a.tr(" (cached)", "（缓存）")
+			}
+			if mark == "● " && str(u["expires_at"]) != "" {
+				details = append(details, [2]string{a.tr("Expires", "套餐到期"), str(u["expires_at"])})
+			}
+		} else if p.Checked != nil {
+			usage = a.tr("Usage unavailable", "未提供流量")
+		}
+		line := []string{mark + p.Name, kind, count, usage}
+		if a.verbose {
+			stamp := "—"
+			if p.Checked != nil {
+				stamp = *p.Checked
+			}
+			line = append(line, stamp, str(rows[i]["host"]))
+		}
+		table = append(table, line)
+	}
+	humanRows(details...)
+	fmt.Println()
+	if len(table) == 0 {
+		fmt.Println(a.tr("  Add a subscription: domino add \"name\"", "  添加订阅：domino add \"名称\""))
+	} else {
+		humanTable(headers, table)
 	}
 	return nil
 }

@@ -28,6 +28,9 @@ func panelKey(r *bufio.Reader) (string, error) {
 			return "\x1b", e
 		}
 	}
+	if next, e := r.Peek(1); e != nil || next[0] != '[' && next[0] != 'O' {
+		return "\x1b", nil
+	}
 	seq := "\x1b"
 	for len(seq) < 40 {
 		b, e := r.ReadByte()
@@ -50,19 +53,20 @@ func (a *app) panel(title string, items []string, selected int, buttons func(int
 		return 0, "", err
 	}
 	defer term.Restore(0, state)
-	fmt.Print("\033[?1049h\033[?25l\033[?1000h\033[?1006h")
-	defer fmt.Print("\033[?1006l\033[?1000l\033[?25h\033[?1049l")
-	reader := bufio.NewReader(os.Stdin)
+	v := a.view
+	if v == nil {
+		v = &workspaceView{app: a, info: a.workspaceInfo("", true), input: bufio.NewReader(os.Stdin)}
+		v.enter()
+		defer v.leave()
+	}
+	fmt.Print("\033[?1000h\033[?1006h")
+	defer fmt.Print("\033[?1006l\033[?1000l")
+	reader := v.input
+	defer func() { v.previous = nil }()
 	action := -1
 	query := ""
 	for {
-		width, height, _ := term.GetSize(1)
-		if width < 20 {
-			width = 80
-		}
-		if height < 8 {
-			height = 20
-		}
+		width, height := screenSize()
 		var matches []int
 		for i, name := range items {
 			if strings.Contains(strings.ToLower(name), strings.ToLower(query)) {
@@ -83,42 +87,78 @@ func (a *app) panel(title string, items []string, selected int, buttons func(int
 		if action >= len(actions) {
 			action = -1
 		}
-		first := selected - height + 8
+		first := selected - 4
 		if first < 0 {
 			first = 0
 		}
-		fmt.Print("\033[H\033[2J\033[1;36m  Domino  ·  ", fitText(clean(title), width-15), "\033[0m   / ", fitText(clean(query), width-textWidth(title)-15), "\r\n\r\n")
-		y := 3
-		for i := first; i < len(matches) && y < height-4; i++ {
-			label := fitText(clean(items[matches[i]]), width-6)
-			if i == selected {
-				fmt.Print("\033[7m › ")
-			} else {
-				fmt.Print("   ")
-			}
-			fmt.Printf("%s \033[0m\r\n", string(label))
-			y++
+		lines := []viewLine{{"  " + clean(title), muted}}
+		hint := a.tr("↑↓ / click to select · Enter confirm · Esc cancel", "↑↓ / 点击选择 · Enter 确认 · Esc 取消")
+		if len(actions) > 0 {
+			hint = a.tr("↑↓ profile · Tab actions · ←→ choose · Enter run · Esc back", "↑↓ 选配置 · Tab 操作栏 · ←→ 选操作 · Enter 执行 · Esc 返回")
 		}
-		fmt.Print("\r\n")
-		y++
-		x := 1
+		if width < 80 {
+			hint = a.tr("Tab actions · Enter confirm · Esc back", "Tab 操作 · Enter 确认 · Esc 返回")
+		}
+		maxRows := height - len(a.workspaceHeader(v.info, width, height)) - 10
+		if len(actions) > 0 {
+			maxRows -= 3
+		}
+		if maxRows > 7 {
+			maxRows = 7
+		}
+		if maxRows < 1 {
+			maxRows = 1
+		}
+		if selected-first >= maxRows {
+			first = selected - maxRows + 1
+		}
+		for i := first; i < len(matches) && i < first+maxRows; i++ {
+			label := clean(items[matches[i]])
+			if !strings.HasPrefix(label, "● ") && !strings.HasPrefix(label, "  ") {
+				label = "  " + label
+			}
+			prefix, tone := "   ", ""
+			if strings.HasPrefix(label, "● ") {
+				tone = success
+			}
+			if i == selected {
+				prefix = " › "
+				tone = highlight
+			}
+			lines = append(lines, viewLine{prefix + label, tone})
+		}
+		count := len(lines) - 1
+		if count == 0 && len(actions) > 0 && len(items) == 0 {
+			lines = append(lines, viewLine{a.tr("  The profile library is empty; add a profile below.", "  配置库为空，可在下方添加配置。"), muted})
+		} else if count == 0 {
+			lines = append(lines, viewLine{a.tr("  No matches. Keep typing or press Esc.", "  没有匹配项；继续输入或按 Esc 返回。"), muted})
+		}
 		type hit struct{ x, y, end, index int }
 		var hits []hit
-		for i, item := range actions {
-			length := textWidth(item.label) + 4
-			if x+length > width {
-				fmt.Print("\r\n")
-				x = 1
-				y++
+		if len(actions) > 0 {
+			lines = append(lines, viewLine{})
+			label := a.tr("No profile selected", "未选择配置")
+			if current >= 0 {
+				label = strings.TrimSpace(strings.TrimPrefix(clean(items[current]), "● "))
 			}
-			hits = append(hits, hit{x, y, x + length, i})
-			if action == i {
-				fmt.Print("\033[7m")
+			lines = append(lines, viewLine{a.tr("  Target profile: ", "  操作对象：") + label, muted})
+			bar := "  "
+			for i, button := range actions {
+				text := "[ " + button.label + " ]"
+				if i == action {
+					text = "› " + button.label + " ‹"
+				}
+				if textWidth(bar+text) >= width {
+					lines = append(lines, viewLine{bar, brand})
+					bar = "  "
+				}
+				x := textWidth(bar) + 1
+				hits = append(hits, hit{x, len(lines), x + textWidth(text), i})
+				bar += text + " "
 			}
-			fmt.Print(" [", item.label, "] \033[0m")
-			x += length
+			lines = append(lines, viewLine{bar, brand})
 		}
-		fmt.Print("\r\n\033[2m ↑↓  Tab  ←→  Enter  F5  Esc\033[0m")
+		origin := v.draw(query, len(query), lines, hint)
 		k, e := panelKey(reader)
 		if e != nil {
 			return 0, "", e
@@ -134,12 +174,12 @@ func (a *app) panel(title string, items []string, selected int, buttons func(int
 				k = "\033[B"
 			} else if b == 0 {
 				for _, h := range hits {
-					if h.y == row && col >= h.x && col < h.end {
+					if origin+h.y == row && col >= h.x && col < h.end {
 						return current, actions[h.index].key, nil
 					}
 				}
-				if row >= 3 && row < y-1 && first+row-3 < len(matches) {
-					selected = first + row - 3
+				if row > origin && row <= origin+count {
+					selected = first + row - origin - 1
 					action = -1
 				}
 				continue
@@ -153,6 +193,10 @@ func (a *app) panel(title string, items []string, selected int, buttons func(int
 				return current, "test", nil
 			}
 		case "\x03", "\x1b":
+			if action >= 0 {
+				action = -1
+				continue
+			}
 			return -1, "", nil
 		case "\033[15~":
 			return current, "refresh", nil
@@ -189,6 +233,10 @@ func (a *app) panel(title string, items []string, selected int, buttons func(int
 			if action >= 0 {
 				return current, actions[action].key, nil
 			}
+			if len(actions) > 0 {
+				action = 0
+				continue
+			}
 			if current >= 0 {
 				return current, "select", nil
 			}
@@ -218,19 +266,24 @@ func (a *app) pick(title string, items []string) (string, error) {
 }
 func (a *app) configPanel() error {
 	index := 0
-	title := a.tr("Profiles", "配置管理")
+	title := ""
 	for {
 		s, e := a.subscriptions()
 		if e != nil {
 			return e
 		}
 		var names []string
+		active := a.tr("Not initialized", "未初始化")
 		for _, item := range s.items {
 			mark := "  "
 			if item.text("id") == s.active {
 				mark = "● "
+				active = item.text("name")
 			}
 			names = append(names, mark+item.text("name"))
+		}
+		if title == "" {
+			title = fmt.Sprintf(a.tr("Profile management · %d profiles · current: %s", "配置管理 · %d 个配置 · 当前：%s"), len(names), active)
 		}
 		i, key, e := a.panel(title, names, index, func(i int) []panelAction {
 			var list []panelAction
@@ -248,8 +301,8 @@ func (a *app) configPanel() error {
 				}
 			}
 			add("add", "Add", "添加")
-			add("catch", "Catch", "捕获")
-			add("snapshot", "Snapshot", "保存快照")
+			add("catch", "Capture", "捕获")
+			add("snapshot", "Save snapshot", "保存快照")
 			for _, item := range s.items {
 				if item.text("kind") == "subscription" {
 					add("update-all", "Update all", "全部更新")
@@ -275,8 +328,7 @@ func (a *app) configPanel() error {
 		args := []string{key, name}
 		switch key {
 		case "add", "rename", "snapshot":
-			fmt.Print(a.tr("Name › ", "名称 › "))
-			value, e := bufio.NewReader(os.Stdin).ReadString('\n')
+			value, e := a.workspaceInput(a.tr("Name", "名称"))
 			if e != nil {
 				return e
 			}

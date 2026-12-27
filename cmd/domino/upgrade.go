@@ -72,9 +72,9 @@ func (a *app) upgrade(args []string) error {
 			}
 		}
 		if auto {
-			fmt.Println(a.tr("Automatic upgrades on. Running domino checks and installs updates.", "自动升级已开启。运行 domino 时检查并自动升级。"))
+			humanHeader(a.tr("Automatic upgrades", "自动升级"), a.tr("Enabled: running domino checks and installs updates.", "已开启：运行 domino 时检查并自动升级。"), "32")
 		} else {
-			fmt.Println(a.tr("Automatic upgrades off. Running domino only checks for updates.", "自动升级已关闭。运行 domino 时仅检查并提示。"))
+			humanHeader(a.tr("Automatic upgrades", "自动升级"), a.tr("Disabled: running domino only checks and notifies.", "已关闭：运行 domino 时仅检查并提示。"), "33")
 		}
 		return nil
 	}

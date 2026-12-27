@@ -92,16 +92,16 @@ func (a *app) shellPolicy(action string, machine bool) error {
 	}
 	available := summary["integration_available"].(bool)
 
+	summaryText, tone := a.tr("● Policy disabled", "● 策略已关闭"), "33"
 	if enabled {
-		fmt.Println(a.tr("Terminal proxy enabled", "终端代理策略已开启"))
-		if port != 0 {
-			fmt.Printf("  http://127.0.0.1:%d\n", port)
-		}
-	} else {
-		fmt.Println(a.tr("Terminal proxy disabled", "终端代理策略已关闭"))
+		summaryText, tone = a.tr("● Policy enabled", "● 策略已开启"), "32"
+	}
+	humanHeader(a.tr("Terminal proxy", "终端代理"), summaryText, tone)
+	if enabled && port > 0 {
+		humanRows([2]string{a.tr("Proxy address", "代理地址"), fmt.Sprintf("http://127.0.0.1:%d", port)})
 	}
 	if !available {
-		fmt.Println(a.tr("Shell integration unavailable", "尚未接入终端"))
+		humanRows([2]string{a.tr("Terminal integration", "终端接入"), a.tr("Full integration not detected; load ~/.config/domino/proxy.env after installation", "未检测到完整接入，安装后请加载 ~/.config/domino/proxy.env")})
 	}
 	return nil
 }
@@ -180,14 +180,19 @@ func (a *app) tunStatus(machine bool) error {
 	if machine {
 		return output(summary)
 	}
-	state := a.tr("Off", "关闭")
+	state, tone := a.tr("Disabled", "已关闭"), "33"
 	if summary["enabled"] == true {
-		state = a.tr("Enabled, waiting for routes", "已开启，等待路由")
+		state, tone = a.tr("Enabled", "已开启"), "32"
 	}
+	humanHeader("TUN", state, tone)
+	observed := a.tr("Not ready or service stopped", "未就绪或服务已停止")
 	if summary["ready"] == true {
-		state = a.tr("Ready", "已就绪")
+		observed = a.tr("Ready", "已就绪")
 	}
-	fmt.Printf("TUN  %s  ·  %s  ·  %s\n", state, summary["device"], summary["stack"])
-	fmt.Println(a.tr("Excluded", "排除网段"), strings.Join(summary["exclude"].([]string), ", "))
+	rows := [][2]string{{a.tr("Observed state", "实际状态"), observed}}
+	if a.verbose || summary["enabled"] == true {
+		rows = append(rows, [2]string{a.tr("Device", "网卡"), str(summary["device"])}, [2]string{a.tr("Stack", "协议栈"), str(summary["stack"])}, [2]string{a.tr("Excluded", "排除网段"), strings.Join(summary["exclude"].([]string), ", ")})
+	}
+	humanRows(rows...)
 	return nil
 }

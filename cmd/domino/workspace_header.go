@@ -3,14 +3,10 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 	"unicode"
-
-	"golang.org/x/term"
 )
 
 func cellWidth(r rune) int {
@@ -48,13 +44,13 @@ func fitText(text string, width int) string {
 }
 
 type workspaceInfo struct {
-	location, mode, name, state, notice string
-	port                                int
-	nodes, groups                       int
-	online                              bool
+	location, mode, name, state, notice      string
+	port                                     int
+	nodes, groups                            int
+	online, installed, counted, pending, tun bool
 }
 
-func (a *app) workspaceInfo(target string) workspaceInfo {
+func (a *app) workspaceInfo(target string, desktop bool) workspaceInfo {
 	if target == "" {
 		target = "localhost"
 	}
@@ -66,7 +62,15 @@ func (a *app) workspaceInfo(target string) workspaceInfo {
 	if read(filepath.Join(a.data, "config.json"), &cfg) != nil {
 		return info
 	}
-	info.state = a.tr("Offline", "接口离线")
+	info.installed = true
+	info.state = a.tr("API offline", "接口离线")
+	var manifest record
+	read(filepath.Join(filepath.Dir(a.data), "manifest.json"), &manifest)
+	if desktop {
+		if policy, err := readTunPolicy(filepath.Join(filepath.Dir(a.data), "tun-policy.json")); err == nil {
+			info.tun = policy.Enabled
+		}
+	}
 	info.port, info.mode = cfg.Port, cfg.Mode
 	if s, e := a.subscriptions(); e == nil {
 		for _, item := range s.items {
@@ -82,9 +86,11 @@ func (a *app) workspaceInfo(target string) workspaceInfo {
 		if c.request("GET", "/configs", nil, &live) == nil {
 			info.online = true
 			info.mode = live.Mode
-			info.state = a.tr("Online · exit unchecked", "接口在线 · 出网未检测")
+			info.state = a.tr("API online; connectivity not checked", "接口在线 · 出网未检测")
 			var data struct{ Proxies map[string]proxy }
 			if c.request("GET", "/proxies", nil, &data) == nil {
+				info.counted = true
+				c.expandProviders(data.Proxies)
 				for name, p := range data.Proxies {
 					if p.All != nil {
 						if name != "GLOBAL" || live.Mode == "global" {
@@ -101,7 +107,11 @@ func (a *app) workspaceInfo(target string) workspaceInfo {
 			}
 		}
 	}
-	if cfg.Port > 0 {
+	if string(manifest["awaiting_subscription"]) == "true" && info.online && info.nodes == 0 {
+		info.pending = true
+		info.state = a.tr("Awaiting subscription", "待添加订阅")
+	}
+	if desktop && cfg.Port > 0 {
 		var summary object
 		if runtime.GOOS == "darwin" {
 			summary = a.proxySummary(cfg.Port)
@@ -118,46 +128,4 @@ func (a *app) workspaceInfo(target string) workspaceInfo {
 		}
 	}
 	return info
-}
-
-func (a *app) workspaceHeader(info workspaceInfo, width, height int) []string {
-	if width < 1 {
-		width = 80
-	}
-	address := info.location
-	if info.port != 0 {
-		address += fmt.Sprintf(":%d", info.port)
-	}
-	if info.mode != "" {
-		address += " · " + info.mode
-	}
-	if info.name != "" {
-		address += " · " + info.name
-	}
-	status := "● " + info.state
-	if info.online {
-		status += fmt.Sprintf(a.tr(" · %d groups · %d nodes", " · %d 组 · %d 节点"), info.groups, info.nodes)
-	}
-	meta := []string{"Domino  v" + version, address, status}
-	logo := []string{"█▀▄ █▀█ █▄ ▄█ █ █▄ █ █▀█", "█ █ █ █ █ ▀ █ █ █ ▀█ █ █", "▀▀  ▀▀▀ ▀   ▀ ▀ ▀  ▀ ▀▀▀"}
-	if width < 78 || height > 0 && height < 14 {
-		return []string{fitText(clean(meta[0]+" · "+address), width-1), fitText(clean(status), width-1)}
-	}
-	for i, line := range logo {
-		colored := line
-		if os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb" {
-			colored = "\033[1;36m" + line + "\033[0m"
-		}
-		meta[i] = "  " + colored + "   " + fitText(clean(meta[i]), width-textWidth(line)-6)
-	}
-	return meta
-}
-func (a *app) workspaceBanner(target string) string {
-	info := a.workspaceInfo(target)
-	width, height, _ := term.GetSize(1)
-	fmt.Println(strings.Join(a.workspaceHeader(info, width, height), "\n"))
-	if info.notice != "" {
-		fmt.Println(fitText(info.notice, width-1))
-	}
-	return info.notice
 }

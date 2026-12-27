@@ -102,8 +102,12 @@ func (a *app) ruleCommand(args []string) error {
 	if machine {
 		return output(object{"source": "custom", "rules": matches, "total": total})
 	}
+	humanHeader(a.tr("Custom rules", "自定义规则"), fmt.Sprintf(a.tr("%d rules  ·  matched from top to bottom", "%d 条  ·  从上到下匹配"), total), "32")
+	if len(matches) == 0 {
+		fmt.Println(a.tr("  No custom rules.", "  没有自定义规则。"))
+	}
 	for _, v := range matches {
-		fmt.Println(clean(v))
+		fmt.Println("  " + clean(v))
 	}
 	return nil
 }

@@ -16,7 +16,7 @@ func (a *app) workspaceActions(words []string) ([]string, error) {
 	}
 	cmd := words[0]
 	prompt := func(label string, prefix ...string) ([]string, error) {
-		value, e := workspaceInput(label)
+		value, e := a.workspaceInput(label)
 		if e != nil || value == "" {
 			return nil, e
 		}
@@ -112,7 +112,7 @@ func (a *app) nodeMenu(action, group string) ([]string, error) {
 			}
 			groups = append(groups, itemFor(label, name))
 		}
-		choice, e := a.menu(a.tr("Group", "策略组"), groups...)
+		choice, e := a.menu(a.tr("Groups · ", "策略组 · ")+a.profileLabel(), groups...)
 		if e != nil || len(choice) == 0 {
 			return nil, e
 		}
@@ -137,7 +137,7 @@ func (a *app) nodeMenu(action, group string) ([]string, error) {
 		}
 		members = append(members, itemFor(label, args...))
 	}
-	title := group + a.tr(" · select · Ctrl+T test", " · 选择节点 · Ctrl+T 测速")
+	title := a.profileLabel() + " · " + group
 	if action != "" || !selectable(p.Type) {
 		title = group + a.tr(" · test", " · 检测延迟")
 	}

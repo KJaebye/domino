@@ -3,7 +3,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"gopkg.in/yaml.v3"
 	"os"
 	"path/filepath"
@@ -45,7 +44,7 @@ func (a *app) help(args []string) error {
 	}
 	for len(args) > 0 {
 		if message, ok := usage[strings.Join(args, " ")]; ok {
-			fmt.Print(message)
+			printUsage(message)
 			return nil
 		}
 		args = args[:len(args)-1]

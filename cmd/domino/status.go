@@ -108,34 +108,58 @@ func (a *app) status() error {
 	if err != nil {
 		return err
 	}
-	fmt.Println("Domino  · ", a.tr("Runtime status", "运行状态"))
+	title := a.tr("Runtime status", "运行状态")
 	if data["installed"] != true {
-		fmt.Println(a.tr("Not installed", "尚未安装运行环境"))
+		humanHeader(title, a.tr("○ Runtime not installed", "○ 尚未安装运行环境"), "33")
+		fmt.Println(a.tr("  Next: run the installer.", "  下一步：运行安装程序。"))
 		return nil
 	}
-	fmt.Println("  CLI", version, " · Mihomo", clean(str(data["version"])))
-	if data["cli_mismatch"] == true {
-		fmt.Println(a.tr("Installed CLI build differs", "已安装的 CLI 与当前构建不同"), data["runtime_cli_build"])
-	}
-	service := a.tr("Stopped", "已停止")
+	service, tone := a.tr("○ Stopped", "○ 已停止"), "33"
 	if data["active"] == true {
-		service = a.tr("Running", "运行中")
+		service, tone = a.tr("● Running", "● 运行中"), "32"
 	}
 	if data["enabled"] == true {
 		service += a.tr(" · Start at login", " · 自动启动")
 	}
-	fmt.Println(" ", a.tr("Service", "服务"), " ", service)
+	humanHeader(title, service, tone)
+	if data["cli_mismatch"] == true {
+		fmt.Println("  " + style(a.tr("Installed CLI build differs", "已安装的 CLI 与当前构建不同"), "33"))
+	}
 	port := data["proxy_port"].(int)
 	proxy := data["system_proxy"].(object)
-	fmt.Println(" ", a.tr("System proxy", "系统代理"), " ", proxy["routing"], proxy["ports"])
 	shell := data["shell_proxy"].(object)
 	tun := data["tun"].(object)
-	fmt.Println(" ", a.tr("Shell policy", "终端策略"), " ", shell["enabled"], " · TUN", tun["enabled"])
 	profile := str(data["subscription"])
 	if profile == "" {
 		profile = a.tr("Standalone", "独立配置")
 	}
-	fmt.Println(" ", a.tr("Profile", "配置"), " ", clean(profile), " · ", clean(str(data["mode"])))
+	flag := func(v any) string {
+		if v == true {
+			return a.tr("Enabled", "已开启")
+		}
+		return a.tr("Disabled", "已关闭")
+	}
+	routing := str(proxy["routing"])
+	if routing == "domino" {
+		routing = fmt.Sprintf("Domino · 127.0.0.1:%d", port)
+	} else if routing == "off" {
+		routing = a.tr("Off", "未开启")
+	} else if len(fmt.Sprint(proxy["ports"])) > 2 {
+		routing += fmt.Sprint(" ", proxy["ports"])
+	}
+	rows := [][2]string{
+		{a.tr("Current profile", "当前配置"), profile},
+		{a.tr("Mode", "模式"), str(data["mode"])},
+		{a.tr("System proxy", "系统代理"), routing},
+		{a.tr("Terminal proxy", "终端代理"), flag(shell["enabled"])},
+		{"TUN", flag(tun["enabled"])},
+		{"Domino", "v" + version + "  ·  Mihomo " + str(data["version"])},
+	}
+	if a.verbose || data["cli_mismatch"] == true {
+		runtimeCLI, _ := data["runtime_cli_build"].(object)
+		rows = append(rows, [2]string{a.tr("Runtime CLI", "运行环境 CLI"), str(runtimeCLI["version"]) + "  " + str(runtimeCLI["fingerprint"])})
+	}
+	humanRows(rows...)
 	if data["awaiting_subscription"] == true {
 		fmt.Println(a.tr("Awaiting subscription", "待添加订阅"))
 		return nil
@@ -150,12 +174,12 @@ func (a *app) status() error {
 		URL string `json:"test_url"`
 	}
 	read(filepath.Join(filepath.Dir(a.data), "manifest.json"), &manifest)
-	fmt.Println(" ", a.tr("Checking proxy connectivity…", "正在检查代理连通性…"))
+	fmt.Println("\n  " + style(a.tr("Checking proxy connectivity…", "正在检查代理连通性…"), "2"))
 	country, healthy := probe(port, manifest.URL)
 	if healthy {
-		fmt.Println(" ●", a.tr("Proxy connectivity verified", "代理连接正常"), country)
+		fmt.Println("  "+style("● "+a.tr("Proxy connectivity verified", "代理连接正常"), "32"), country)
 	} else {
-		fmt.Println(" ○", a.tr("Connectivity check failed", "连通检查未通过"))
+		fmt.Println("  " + style("○ "+a.tr("Connectivity check failed", "连通检查未通过"), "31"))
 	}
 	return nil
 }

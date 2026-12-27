@@ -67,21 +67,36 @@ func (a *app) traffic(args []string) error {
 		return err
 	}
 	before := time.Now()
-	history := make([][2]float64, 0, 80)
+	v := workspaceView{app: a, sample: previous, last: before}
+	lines := 0
+	draw := func() {
+		width, height := screenSize()
+		if *full {
+			fmt.Print("\033[H")
+		} else if lines > 1 {
+			fmt.Printf("\033[%dA", lines-1)
+		}
+		rows := v.monitorRows(width, *interval, false)
+		if len(rows) >= height && height > 2 {
+			rows = append(rows[:height-2], rows[len(rows)-1])
+		}
+		for i, row := range rows {
+			if i > 0 {
+				fmt.Print("\r\n")
+			}
+			fmt.Print("\r\033[2K" + style(fitText(row.text, width-1), row.tone))
+		}
+		lines = len(rows)
+	}
+	if interactive {
+		draw()
+	}
 	for i := 1; ; i++ {
 		delay := time.Duration(*interval * float64(time.Second))
 		if interactive {
 			stop, err := waitKey(delay)
 			if err != nil || stop {
 				return err
-			}
-			if *full {
-				fmt.Print("\033[H\033[2J")
-			} else {
-				if i > 1 {
-					fmt.Print("\033[3A")
-				}
-				fmt.Print("\r\033[K")
 			}
 		} else {
 			time.Sleep(delay)
@@ -100,35 +115,16 @@ func (a *app) traffic(args []string) error {
 				return err
 			}
 		} else {
-			fmt.Printf("↑ %s  ↓ %s  %d %s", trafficRate(up), trafficRate(down), len(current.Connections), a.tr("connections", "连接"))
 			if interactive {
-				fmt.Print("  [q]")
+				v.sample = current
+				v.speed = append(v.speed, [2]float64{up, down})
+				if len(v.speed) > 80 {
+					v.speed = v.speed[1:]
+				}
+				draw()
 			} else {
-				fmt.Println()
-			}
-			if interactive {
-				width, _, _ := term.GetSize(1)
-				if width < 15 {
-					width = 40
-				}
-				if width > 84 {
-					width = 84
-				}
-				history = append(history, [2]float64{up, down})
-				if len(history) > width-5 {
-					history = history[len(history)-width+5:]
-				}
-				fmt.Printf("\r\n\033[K↑ %d B   ↓ %d B", current.UploadTotal, current.DownloadTotal)
-				for col, label := range []string{"↑", "↓"} {
-					peak := 1.0
-					for _, pair := range history {
-						peak = math.Max(peak, pair[col])
-					}
-					fmt.Print("\r\n\033[K", label, "  ")
-					for _, pair := range history {
-						fmt.Print(string([]rune(" ▁▂▃▄▅▆▇█")[int(math.Round(8*pair[col]/peak))]))
-					}
-				}
+				humanHeader(a.tr("Traffic", "流量"), a.tr("Only traffic through Domino", "仅统计经过 Domino 的流量"), "32")
+				fmt.Printf("  ↑ %s  ↓ %s  %d %s\n", trafficRate(up), trafficRate(down), len(current.Connections), a.tr("connections", "连接"))
 			}
 		}
 		if !*watch || i == *count {
