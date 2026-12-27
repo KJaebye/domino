@@ -28,7 +28,7 @@ func printAsset(name string) error {
 	return err
 }
 
-const version = "2.0.0-dev"
+const version = "2.0.0"
 
 var errUsage = errors.New("invalid command or arguments; see domino --help")
 
