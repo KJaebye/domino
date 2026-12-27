@@ -385,6 +385,11 @@ func TestWorkspaceTerminalPresentation(t *testing.T) {
 
 func TestShellStatusReload(t *testing.T) {
 	c := isolatedCLI(t)
+	// A clean Linux HOME may trigger zsh-newuser-install, which waits for
+	// input before the test can source Domino. Simulate an existing user.
+	if err := save(filepath.Join(c.home, ".zshrc"), []byte("# isolated terminal fixture\n")); err != nil {
+		t.Fatal(err)
+	}
 	a := newApp(c.home)
 	bin := filepath.Join(filepath.Dir(a.data), "cli/domino")
 	if err := os.MkdirAll(filepath.Dir(bin), 0700); err != nil {
@@ -421,7 +426,7 @@ domino --lang zh shell status
 			data, _ := io.ReadAll(master)
 			master.Close()
 			if err := cmd.Wait(); err != nil {
-				t.Fatal(err)
+				t.Fatalf("%v: %q", err, data)
 			}
 			s := strings.ReplaceAll(string(data), "\r", "")
 			if strings.Count(s, "source ~/.config/domino/proxy.env") != 1 || !strings.Contains(s, "  Current terminal  Using original proxy settings\n\n") || !strings.Contains(s, "  当前终端  手动模式\n\n") || strings.Contains(s, "\n\n\n") {
