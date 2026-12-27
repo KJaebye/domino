@@ -137,13 +137,16 @@ func routeCount(device string) (int, error) {
 		}
 	} else {
 		for _, family := range []string{"-4", "-6"} {
-			raw, ok := query("ip", "-j", family, "route", "show", "table", "all", "dev", device)
-			if ok {
-				var routes []json.RawMessage
-				if err := json.Unmarshal([]byte(raw), &routes); err != nil {
-					return 0, err
+			// Query both full tables so a missing interface cannot mask an ip error.
+			raw, ok := query("ip", "-j", family, "route", "show", "table", "all")
+			var routes []struct{ Dev string }
+			if !ok || json.Unmarshal([]byte(raw), &routes) != nil || routes == nil {
+				return 0, errors.New("cannot read TUN routes")
+			}
+			for _, route := range routes {
+				if route.Dev == device {
+					total++
 				}
-				total += len(routes)
 			}
 		}
 	}
@@ -152,51 +155,12 @@ func routeCount(device string) (int, error) {
 
 func (a *app) tunSummary() (object, error) {
 	path := filepath.Join(filepath.Dir(a.data), "tun-policy.json")
-	if err := noLinks(path); err != nil {
+	policy, err := readTunPolicy(path)
+	if err != nil {
 		return nil, err
 	}
-	var policy struct {
-		Version int
-		Enabled *bool
-		Stack   string
-		Exclude []string
-	}
-	if err := read(path, &policy); os.IsNotExist(err) {
-		policy.Version = 1
-		policy.Enabled = new(bool)
-		policy.Stack = "mixed"
-		policy.Exclude = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"}
-	} else if err != nil {
-		return nil, err
-	}
-	if policy.Version != 1 || policy.Enabled == nil || policy.Exclude == nil || len(policy.Exclude) > 128 {
-		return nil, errors.New("invalid TUN policy")
-	}
-	switch policy.Stack {
-	case "system", "mixed", "gvisor":
-	default:
-		return nil, errors.New("invalid TUN stack")
-	}
-	exclude := []string{}
-	seen := map[string]bool{}
-	for _, value := range policy.Exclude {
-		_, network, err := net.ParseCIDR(value)
-		if err != nil {
-			return nil, errUsage
-		}
-		if n, _ := network.Mask.Size(); n == 0 {
-			return nil, errors.New("invalid TUN exclusion")
-		}
-		if !seen[network.String()] {
-			exclude = append(exclude, network.String())
-			seen[network.String()] = true
-		}
-	}
-	device := "domino-tun"
-	if runtime.GOOS == "darwin" {
-		device = fmt.Sprintf("utun%d", 100+os.Getuid())
-	}
-	_, err := net.InterfaceByName(device)
+	device := tunDevice()
+	_, err = net.InterfaceByName(device)
 	present := err == nil
 	count := 0
 	if present {
@@ -205,8 +169,8 @@ func (a *app) tunSummary() (object, error) {
 			return nil, err
 		}
 	}
-	ready := *policy.Enabled && present && count > 0
-	return object{"version": 1, "enabled": *policy.Enabled, "stack": policy.Stack, "exclude": exclude, "supported": runtime.GOOS == "darwin" || runtime.GOOS == "linux", "device": device, "interface_present": present, "route_count": count, "ready": ready}, nil
+	ready := policy.Enabled && present && count > 0
+	return object{"version": 1, "enabled": policy.Enabled, "stack": policy.Stack, "exclude": policy.Exclude, "supported": runtime.GOOS == "darwin" || runtime.GOOS == "linux", "device": device, "interface_present": present, "route_count": count, "ready": ready}, nil
 }
 func (a *app) tunStatus(machine bool) error {
 	summary, err := a.tunSummary()

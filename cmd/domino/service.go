@@ -170,11 +170,11 @@ func (a *app) serviceCommand(action string, args []string) error {
 		}
 		args = args[1:]
 	}
-	s := a.service()
-	if err := s.owned(); err != nil {
-		return err
-	}
 	if action == "logs" {
+		s := a.service()
+		if err := s.owned(); err != nil {
+			return err
+		}
 		if runtime.GOOS == "linux" {
 			argv := []string{"-u", s.label, "-n", strconv.Itoa(lines), "--no-pager"}
 			if follow {
@@ -193,6 +193,14 @@ func (a *app) serviceCommand(action string, args []string) error {
 		return a.streamLogs(s.privileged, batch, "/usr/bin/tail", append(argv, path)...)
 	}
 	return a.locked(func() error {
+		policy, err := readTunPolicy(filepath.Join(filepath.Dir(a.data), "tun-policy.json"))
+		if err != nil {
+			return err
+		}
+		s := a.service()
+		if err := s.owned(); err != nil {
+			return err
+		}
 		if action == "stop" {
 			if err := a.desktop("off", "", false, batch, false); err != nil {
 				return err
@@ -201,9 +209,19 @@ func (a *app) serviceCommand(action string, args []string) error {
 		if err := s.change(action, batch); err != nil {
 			return err
 		}
+		if action == "stop" && policy.Enabled {
+			if err := a.waitTunState(false); err != nil {
+				return err
+			}
+		}
 		if action != "stop" {
 			if err := a.ready(); err != nil {
 				return err
+			}
+			if policy.Enabled {
+				if err := a.waitTunState(true); err != nil {
+					return err
+				}
 			}
 			if err := a.desktop("on", "", false, batch, false); err != nil {
 				return err

@@ -56,9 +56,15 @@ func document(b []byte) (object, error) {
 	}
 	return result, nil
 }
-func mapping(v any) map[string]any { m, _ := v.(map[string]any); return m }
-func sequence(v any) []any         { items, _ := v.([]any); return items }
-func str(v any) string             { s, _ := v.(string); return s }
+func mapping(v any) map[string]any {
+	if m, ok := v.(object); ok {
+		return m
+	}
+	m, _ := v.(map[string]any)
+	return m
+}
+func sequence(v any) []any { items, _ := v.([]any); return items }
+func str(v any) string     { s, _ := v.(string); return s }
 func localFile(root, name string) (string, error) {
 	path, err := containedPath(root, name)
 	if err != nil {

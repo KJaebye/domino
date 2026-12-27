@@ -282,15 +282,14 @@ func (a *app) applyProfile(s *subscriptions, item record) error {
 			delete(config, k)
 		}
 	}
-	var policy tunPolicy
-	if e := read(filepath.Join(filepath.Dir(a.data), "tun-policy.json"), &policy); e == nil {
-		if policy.Enabled {
-			if err = applyTun(config, policy, upstreamDNS()); err != nil {
-				return err
-			}
-		}
-	} else if !os.IsNotExist(e) {
+	policy, e := readTunPolicy(filepath.Join(filepath.Dir(a.data), "tun-policy.json"))
+	if e != nil {
 		return e
+	}
+	if policy.Enabled {
+		if err = applyTun(config, policy, upstreamDNS()); err != nil {
+			return err
+		}
 	}
 	for _, k := range []string{"log-level", "mode"} {
 		if live[k] != nil {

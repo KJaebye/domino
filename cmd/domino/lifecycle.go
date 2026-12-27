@@ -155,8 +155,11 @@ func (a *app) uninstall(args []string) error {
 	if err = confirm(a.tr("Remove Domino, profiles and backups?", "删除 Domino、配置及全部备份？"), opts); err != nil {
 		return err
 	}
-	var tun struct{ Enabled bool }
-	if read(filepath.Join(root, "tun-policy.json"), &tun) == nil && tun.Enabled {
+	tun, e := readTunPolicy(filepath.Join(root, "tun-policy.json"))
+	if e != nil {
+		return e
+	}
+	if tun.Enabled {
 		return errors.New("turn off TUN before removing Domino")
 	}
 	batch := opts["batch"] != ""

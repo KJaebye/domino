@@ -151,6 +151,13 @@ func (c *controller) reload(path string, picks map[string]string) error {
 	if err := c.request("PUT", "/configs?force=true", object{"path": path}, nil); err != nil {
 		return err
 	}
+	return c.restoreSelections(picks)
+}
+
+func (c *controller) restoreSelections(picks map[string]string) error {
+	if len(picks) == 0 {
+		return nil
+	}
 	var live struct{ Proxies map[string]proxy }
 	if err := c.request("GET", "/proxies", nil, &live); err != nil {
 		return err
@@ -170,6 +177,13 @@ func (c *controller) reload(path string, picks map[string]string) error {
 			}
 			if err = c.request("PUT", "/proxies/"+key, object{"name": choice}, nil); err != nil {
 				return err
+			}
+			var selected proxy
+			if err = c.request("GET", "/proxies/"+key, nil, &selected); err != nil {
+				return err
+			}
+			if selected.Now == nil || *selected.Now != choice {
+				return errors.New("node selection readback mismatch")
 			}
 			break
 		}

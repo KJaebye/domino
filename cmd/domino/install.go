@@ -341,8 +341,8 @@ func (a *app) replaceInstallation(stage string, opts options) (failure error) {
 	_, e := os.Stat(root)
 	installed := e == nil
 	if installed {
-		var policy tunPolicy
-		if e := read(filepath.Join(root, "tun-policy.json"), &policy); e != nil && !os.IsNotExist(e) {
+		policy, e := readTunPolicy(filepath.Join(root, "tun-policy.json"))
+		if e != nil {
 			return e
 		}
 		if policy.Enabled {

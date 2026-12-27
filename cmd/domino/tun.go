@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +22,57 @@ type tunPolicy struct {
 	Enabled bool     `json:"enabled"`
 	Stack   string   `json:"stack"`
 	Exclude []string `json:"exclude"`
+}
+
+func tunExclusions(values []string) ([]string, error) {
+	if values == nil || len(values) > 128 {
+		return nil, errUsage
+	}
+	out := []string{}
+	seen := map[string]bool{}
+	for _, value := range values {
+		prefix, err := netip.ParsePrefix(value)
+		if err != nil {
+			address, e := netip.ParseAddr(value)
+			if e != nil || address.Zone() != "" {
+				return nil, errUsage
+			}
+			prefix = netip.PrefixFrom(address, address.BitLen())
+		}
+		if prefix.Bits() == 0 {
+			return nil, errUsage
+		}
+		name := prefix.Masked().String()
+		if !seen[name] {
+			out = append(out, name)
+			seen[name] = true
+		}
+	}
+	return out, nil
+}
+
+func readTunPolicy(path string) (tunPolicy, error) {
+	if err := noLinks(path); err != nil {
+		return tunPolicy{}, err
+	}
+	var raw record
+	if err := read(path, &raw); os.IsNotExist(err) {
+		return tunPolicy{1, false, "mixed", append([]string{}, defaultExcludes...)}, nil
+	} else if err != nil {
+		return tunPolicy{}, err
+	}
+	invalid := errors.New("invalid TUN policy")
+	flag := string(raw["enabled"])
+	stack := raw.text("stack")
+	var values []string
+	if len(raw) != 4 || string(raw["version"]) != "1" || (flag != "true" && flag != "false") || (stack != "mixed" && stack != "system" && stack != "gvisor") || json.Unmarshal(raw["exclude"], &values) != nil {
+		return tunPolicy{}, invalid
+	}
+	exclude, err := tunExclusions(values)
+	if err != nil {
+		return tunPolicy{}, invalid
+	}
+	return tunPolicy{1, flag == "true", stack, exclude}, nil
 }
 
 func tunDevice() string {
@@ -47,13 +99,23 @@ func upstreamDNS() []string {
 			}
 		}
 	}
+	return resolverAddresses(values)
+}
+func resolverAddresses(values []string) []string {
 	result := []string{}
 	seen := map[string]bool{}
-	for _, v := range values {
-		ip := net.ParseIP(v)
-		if ip != nil && !ip.IsLoopback() && !ip.IsUnspecified() && !seen[v] {
-			seen[v] = true
-			result = append(result, v)
+	for _, value := range values {
+		ip, err := netip.ParseAddr(value)
+		if err != nil || ip.IsLoopback() || ip.Unmap().IsUnspecified() || ip.IsMulticast() {
+			continue
+		}
+		name := ip.String()
+		if ip.Is6() {
+			name = "[" + name + "]"
+		}
+		if !seen[name] {
+			result = append(result, name)
+			seen[name] = true
 		}
 	}
 	return result
@@ -100,11 +162,8 @@ func (a *app) tunCommand(args []string) error {
 	}
 	return a.locked(func() error {
 		path := filepath.Join(filepath.Dir(a.data), "tun-policy.json")
-		policy := tunPolicy{1, false, "mixed", defaultExcludes}
-		if err := noLinks(path); err != nil {
-			return err
-		}
-		if err := read(path, &policy); err != nil && !os.IsNotExist(err) {
+		policy, err := readTunPolicy(path)
+		if err != nil {
 			return err
 		}
 		next := policy
@@ -116,32 +175,87 @@ func (a *app) tunCommand(args []string) error {
 			return errUsage
 		}
 		if opts["exclude"] != "" {
-			next.Exclude = []string{}
-			seen := map[string]bool{}
-			for _, cidr := range strings.Split(opts["exclude"], "\n") {
-				_, network, e := net.ParseCIDR(cidr)
-				if e != nil {
-					return errUsage
-				}
-				if bits, _ := network.Mask.Size(); bits == 0 {
-					return errUsage
-				}
-				if !seen[network.String()] {
-					next.Exclude = append(next.Exclude, network.String())
-					seen[network.String()] = true
-				}
-			}
-		}
-		if len(next.Exclude) > 128 {
-			return errUsage
-		}
-		if policy.Enabled != next.Enabled || opts["exclude"] != "" || opts["stack"] != "" {
-			if err := a.transitionTun(path, policy, next, opts["batch"] != ""); err != nil {
+			next.Exclude, err = tunExclusions(strings.Split(opts["exclude"], "\n"))
+			if err != nil {
 				return err
 			}
 		}
+		if policy.Enabled == next.Enabled && policy.Stack == next.Stack && strings.Join(policy.Exclude, "\n") == strings.Join(next.Exclude, "\n") {
+			return a.tunStatus(opts["json"] != "")
+		}
+		if next.Enabled && !policy.Enabled {
+			if err := checkTunAvailability(); err != nil {
+				return err
+			}
+		}
+
+		if err := a.transitionTun(path, policy, next, opts["batch"] != ""); err != nil {
+			return err
+		}
 		return a.tunStatus(opts["json"] != "")
 	})
+}
+
+func checkTunAvailability() error {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return err
+	}
+	for _, dev := range interfaces {
+		if dev.Name == tunDevice() {
+			return errors.New("TUN device already in use")
+		}
+	}
+	if runtime.GOOS == "linux" {
+		return checkTunTables(query)
+	}
+	return nil
+}
+
+func checkTunTables(inspect func(string, ...string) (string, bool)) error {
+	index := os.Getuid() % 10000
+	for _, family := range []string{"-4", "-6"} {
+		for _, args := range [][]string{{"-j", family, "rule", "show"}, {"-j", "-N", family, "route", "show", "table", "all"}} {
+			raw, ok := inspect("ip", args...)
+			var entries []struct {
+				Table    any
+				Priority int
+			}
+			if !ok || json.Unmarshal([]byte(raw), &entries) != nil || entries == nil {
+				return errors.New("cannot verify TUN routing table")
+			}
+			for _, entry := range entries {
+				if fmt.Sprint(entry.Table) == fmt.Sprint(20000+index) || entry.Priority >= 10000+index && entry.Priority <= 10020+index {
+					return errors.New("TUN routing table or rule already in use")
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// A TUN backup includes service policy and must not be picked up by the
+// profile rollback command, which cannot change privileged service state.
+func (a *app) backupTun(config, policy []byte) (string, error) {
+	root := a.backups()
+	if err := noLinks(root); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(root, "tun-")
+	if err != nil {
+		return "", err
+	}
+	if err = save(filepath.Join(dir, "config.json"), config); err == nil && policy != nil {
+		err = save(filepath.Join(dir, "tun-policy.json"), policy)
+	}
+	if err != nil {
+		os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
 }
 
 func (a *app) transitionTun(path string, prev, next tunPolicy, batch bool) error {
@@ -183,50 +297,172 @@ func (a *app) transitionTun(path string, prev, next tunPolicy, batch bool) error
 	if err = before.owned(); err != nil {
 		return err
 	}
+	var picks map[string]string
+	if active {
+		c, e := a.connect()
+		if e != nil {
+			return e
+		}
+		defer c.client.CloseIdleConnections()
+		picks, e = c.selections()
+		if e != nil {
+			return e
+		}
+	}
+	rollback := changes{config: original}
+	oldPolicy, e := os.ReadFile(path)
+	if e != nil && !os.IsNotExist(e) {
+		return e
+	}
+	rollback[path] = oldPolicy
+	files := changes{config: encoded}
+	if err = files.put(path, next); err != nil {
+		return err
+	}
 	if err = systemCommand(true, batch, "true"); err != nil {
 		return err
 	}
-	if active {
-		if err = before.change("stop", batch); err != nil {
-			return err
-		}
+	backup, e := a.backupTun(original, oldPolicy)
+	if e != nil {
+		return e
 	}
-	apply := func(policy tunPolicy, body []byte, start bool) error {
-		if err := save(config, body); err != nil {
+	stop := func() error {
+		s := a.service()
+		if err := s.owned(); err != nil {
 			return err
 		}
-		if err := saveJSON(path, policy); err != nil {
+		policy, e := readTunPolicy(path)
+		if e != nil {
+			return e
+		}
+		if err := s.change("stop", batch); err != nil {
 			return err
 		}
-		if err := a.tunService(policy.Enabled, batch); err != nil {
-			return err
+		if policy.Enabled {
+			return a.waitTunState(false)
 		}
-		if !start {
-			return nil
-		}
+		return nil
+	}
+	start := func(enabled bool) error {
 		if err := a.service().change("start", batch); err != nil {
 			return err
 		}
 		if err := a.ready(); err != nil {
 			return err
 		}
-		if policy.Enabled {
-			for i := 0; i < 30; i++ {
-				if n, e := routeCount(tunDevice()); e == nil && n > 0 {
-					return nil
-				}
-				time.Sleep(200 * time.Millisecond)
+		if enabled {
+			if err := a.waitTunState(true); err != nil {
+				return err
 			}
-			return errors.New("TUN routes unavailable")
+		}
+		c, e := a.connect()
+		if e != nil {
+			return e
+		}
+		defer c.client.CloseIdleConnections()
+		return c.restoreSelections(picks)
+	}
+	prepare := func(enabled bool) error { return a.tunService(enabled, batch) }
+	if err = applyTunTransition(active, prev.Enabled, next.Enabled, files, rollback, stop, prepare, start); err != nil {
+		return fmt.Errorf("%w (backup %s)", err, filepath.Base(backup))
+	}
+	return nil
+}
+
+func (a *app) waitTunState(enabled bool) error {
+	var c *controller
+	if enabled {
+		var err error
+		c, err = a.connect()
+		if err != nil {
+			return err
+		}
+		defer c.client.CloseIdleConnections()
+		c.client.Timeout = time.Second
+	}
+	var failure error
+	deadline := time.Now().Add(6 * time.Second)
+	for {
+		failure = verifyTunState(enabled, c, net.Interfaces, routeCount, query)
+		if failure == nil || time.Now().After(deadline) {
+			return failure
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+}
+
+func verifyTunState(enabled bool, c *controller, interfaces func() ([]net.Interface, error), routes func(string) (int, error), inspect func(string, ...string) (string, bool)) error {
+	devices, err := interfaces()
+	if err != nil {
+		return err
+	}
+	present := false
+	for _, device := range devices {
+		if device.Name == tunDevice() {
+			present = true
+		}
+	}
+	count, err := routes(tunDevice())
+	if err != nil {
+		return err
+	}
+	if !enabled {
+		if present || count != 0 {
+			return errors.New("TUN device or routes remain after stop")
+		}
+		if runtime.GOOS == "linux" {
+			return checkTunTables(inspect)
 		}
 		return nil
 	}
-	if err = apply(next, encoded, active || next.Enabled); err != nil {
-		if a.service().owned() == nil {
-			a.service().change("stop", batch)
+	if !present || count == 0 {
+		return errors.New("TUN interface or routes unavailable")
+	}
+	var live struct {
+		Tun struct {
+			Enable  bool
+			DNSMode string `json:"dns-mode"`
 		}
-		if restore := apply(prev, original, active); restore != nil {
-			return fmt.Errorf("TUN recovery incomplete: %w", restore)
+	}
+	if err = c.request("GET", "/configs", nil, &live); err != nil {
+		return err
+	}
+	if !live.Tun.Enable || live.Tun.DNSMode != "disabled" {
+		return errors.New("cannot confirm TUN with dns-mode disabled")
+	}
+	return nil
+}
+
+// Only restart a running service. Restore the exact previous files, including
+// the absence of a policy on older installations, before restoring its service.
+func applyTunTransition(active, previous, next bool, files, rollback changes, stop func() error, prepare, start func(bool) error) error {
+	if active {
+		if err := stop(); err != nil {
+			return err
+		}
+	}
+	started := false
+	apply := func(changeset changes, enabled bool) error {
+		if err := changeset.write(); err != nil {
+			return err
+		}
+		if err := prepare(enabled); err != nil {
+			return err
+		}
+		if !active {
+			return nil
+		}
+		started = true
+		return start(enabled)
+	}
+	if err := apply(files, next); err != nil {
+		if started {
+			if e := stop(); e != nil {
+				return fmt.Errorf("TUN recovery incomplete: %w", e)
+			}
+		}
+		if e := apply(rollback, previous); e != nil {
+			return fmt.Errorf("TUN recovery incomplete: %w", e)
 		}
 		return fmt.Errorf("TUN settings rolled back: %w", err)
 	}
