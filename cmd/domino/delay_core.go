@@ -121,6 +121,44 @@ func prepareDelayCore(ctx context.Context, root, work, address string) error {
 	return saveJSON(filepath.Join(work, "config.json"), cfg)
 }
 
+// Mihomo can serve /version before it has populated the temporary group.
+// Require the generated group and its cached provider members to be visible.
+func (c *controller) delayReady(providers map[string]any) bool {
+	var snapshot struct{ Proxies map[string]proxy }
+	if c.request("GET", "/proxies", nil, &snapshot) != nil {
+		return false
+	}
+	group, ok := snapshot.Proxies["DominoDelay-"+digest([]byte(c.Secret))[:16]]
+	if !ok || len(group.All) == 0 {
+		return false
+	}
+	if len(providers) == 0 {
+		return true
+	}
+	var data struct {
+		Providers map[string]struct{ Proxies []proxy }
+	}
+	if c.request("GET", "/providers/proxies", nil, &data) != nil {
+		return false
+	}
+	visible := map[string]bool{}
+	for _, name := range group.All {
+		visible[name] = true
+	}
+	for name := range providers {
+		nodes := data.Providers[name].Proxies
+		if len(nodes) == 0 {
+			return false
+		}
+		for _, node := range nodes {
+			if !visible[node.Name] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (a *app) isolated(ctx context.Context, root string) (*controller, func(), error) {
 	work, e := os.MkdirTemp("", "domino-test-")
 	if e != nil {
@@ -162,6 +200,12 @@ func (a *app) isolated(ctx context.Context, root string) (*controller, func(), e
 		return nil, nil, e
 	}
 	c.ctx = ctx
+	var cfg struct {
+		Providers map[string]any `json:"proxy-providers"`
+	}
+	if e = read(filepath.Join(work, "config.json"), &cfg); e != nil {
+		return nil, nil, e
+	}
 	timeout := time.NewTimer(5 * time.Second)
 	defer timeout.Stop()
 	for {
@@ -173,7 +217,7 @@ func (a *app) isolated(ctx context.Context, root string) (*controller, func(), e
 		case <-timeout.C:
 			return nil, nil, errors.New("temporary core startup timed out")
 		case <-time.After(50 * time.Millisecond):
-			if c.request("GET", "/version", nil, nil) == nil {
+			if c.delayReady(cfg.Providers) {
 				keep = true
 				return c, func() { c.client.CloseIdleConnections(); cleanup() }, nil
 			}
