@@ -126,6 +126,31 @@ class ReleaseWorkflowTests(DistributionFixture):
                 release.publish_apt_git(self.work)
         command.assert_not_called()
 
+    def test_apt_git_pack_preserves_history_and_rejects_stale_snapshot(self):
+        repo = self.root / 'apt.git'
+        subprocess.run(['git', 'init', '-q', '--bare', '-b', 'main', str(repo)], check=True)
+
+        def git(*args, data=None):
+            return subprocess.check_output(['git', '-C', str(repo), *args], input=data)
+
+        git('config', 'uploadpack.allowFilter', 'true')
+        identity = {'GIT_' + role + '_' + field: value
+                    for role in ('AUTHOR', 'COMMITTER')
+                    for field, value in [('EMAIL', 'release@example.invalid'), ('NAME', 'Release Test')]}
+        with patch.dict(os.environ, identity):
+            old = git('hash-object', '-w', '--stdin', data=b'original').strip()
+            tree = git('mktree', data=b'100644 blob ' + old + b'\told.deb\n').strip()
+            base = git('commit-tree', tree, '-m', 'initial').decode().strip()
+            git('update-ref', 'refs/heads/main', base)
+            files = {'pool/new.deb': bytes(range(256)) * 8192, 'channel.json': b'{}'}
+            head = release.push_apt_snapshot(repo.as_uri(), base, files, 'publish')
+            self.assertEqual(git('show', 'main:old.deb'), b'original')
+            self.assertEqual(git('show', 'main:pool/new.deb'), files['pool/new.deb'])
+            self.assertEqual(git('rev-parse', 'main^').decode().strip(), base)
+            self.assertEqual(release.push_apt_snapshot(repo.as_uri(), head, files, 'retry'), head)
+            with self.assertRaisesRegex(ValueError, 'branch changed'):
+                release.push_apt_snapshot(repo.as_uri(), base, files, 'stale')
+
     def test_git_api_publication_is_atomic_preserves_the_base_tree_and_deduplicates_blobs(self):
         data = b'Public apt index\n'
         digest = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()

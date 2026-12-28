@@ -459,7 +459,8 @@ def pinned_apt_plan(plan):
     if (plan['apt_url'] == f'https://raw.githubusercontent.com/{repository}/main/'
             or (repository == prepare_channels.DEFAULT_APT_REPO
                 and plan['apt_url'] == prepare_channels.DEFAULT_APT_URL)):
-        return dict(plan, _apt_snapshot_base=f'https://raw.githubusercontent.com/{repository}/{branch_snapshot(repository)}/')
+        parent = branch_snapshot(repository)
+        return dict(plan, _apt_parent=parent, _apt_snapshot_base=f'https://raw.githubusercontent.com/{repository}/{parent}/')
     return plan
 
 
@@ -572,6 +573,8 @@ def prepare_apt(work):
              'files': {name.removeprefix('apt-site/'): digest for name, digest in report['files'].items()
                        if name.startswith('apt-site/')}}
     write_json(public / 'apt/channel.json', state)
+    if '_apt_parent' in plan:
+        (work / 'apt-parent').write_text(plan['_apt_parent'])
     outputs(deploy=True)
     return True
 
@@ -677,7 +680,45 @@ def publish_apt_git(work):
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError('Signed APT publication files changed')
     files = {name: (source / name).read_bytes() for name in [*state['files'], 'channel.json']}
-    publish_git_files(repository, files, 'Publish signed Domino ' + plan['version'])
+    parent_file = work / 'apt-parent'
+    parent = parent_file.read_text().strip() if parent_file.exists() else branch_snapshot(repository)
+    return push_apt_snapshot(f'https://github.com/{repository}.git', parent, files,
+                             'Publish signed Domino ' + plan['version'])
+
+
+def push_apt_snapshot(url, parent, files, message):
+    """Send the signed package as a Git pack, without a base64 JSON upload."""
+    with tempfile.TemporaryDirectory(prefix='domino-apt-push-') as directory:
+        env = {k: v for k, v in os.environ.items() if k not in {
+            'GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
+            'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_SHALLOW_FILE'}}
+        env['GIT_TERMINAL_PROMPT'] = '0'
+
+        def git(*args, data=None):
+            return subprocess.check_output(
+                ['git', '-c', 'core.hooksPath=/dev/null', '-c', 'credential.helper=',
+                 '-c', 'credential.helper=!gh auth git-credential', *args],
+                cwd=directory, env=env, input=data, timeout=600).decode().strip()
+
+        git('clone', '--quiet', '--bare', '--depth=1', '--single-branch', '--branch=main',
+            '--filter=blob:none', '--', url, '.')
+        if git('rev-parse', 'refs/heads/main') != parent:
+            raise ValueError('APT branch changed after preparation; review the new snapshot')
+        git('read-tree', parent)
+        # Populate only the validated files. Never check out remote paths or stage the work directory.
+        entries = []
+        for name, data in files.items():
+            digest = git('hash-object', '-w', '--stdin', data=data)
+            entries.append(f'100644 {digest}\t{name}\0')
+        git('update-index', '-z', '--index-info', data=''.join(entries).encode())
+        tree = git('write-tree')
+        if tree == git('rev-parse', parent + '^{tree}'):
+            return parent
+        commit = git('commit-tree', tree, '-p', parent, '-m', message)
+        git('push', 'origin', commit + ':refs/heads/main')
+        if git('ls-remote', 'origin', 'refs/heads/main').split()[0] != commit:
+            raise ValueError('Published APT commit could not be confirmed')
+        return commit
 
 
 def publish_git_files(repository, files, message):
