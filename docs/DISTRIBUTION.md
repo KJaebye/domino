@@ -153,12 +153,11 @@ pipx ensurepath
 稳定候选构建先运行 `candidate_release.py preflight`，拒绝 GitHub 已有 Release/draft、
 PyPI 已有同版本、APT/Homebrew 已有同版本或更高版本等情况。它只读取公开渠道。
 
-在获得发布授权后，既有本机发布入口可以导入该候选包：
+在 oetree-infra 中使用固定候选进行审核和预演。工具或项目清单变更后，重新审核同一个原始候选。
 
 ```bash
-# 只有正式标签已经存在、且候选来自相同稳定提交时才可执行；只读准备。
-.venv/bin/python scripts/release_channels.py publish --version X.Y.Z \
-  --candidate /path/to/private-ci-candidate --channels all --dry-run
+./release review domino --candidate /path/to/private-ci-candidate
+./release prepare domino --version X.Y.Z
 ```
 
 wheel、runtime、sdist 与 `.deb` 原样导入，不重新构建或重压缩发行包。Debian 原包的
@@ -267,7 +266,7 @@ CLI 包升级不等于内核升级，不重启服务、不改节点与系统代�
 
 ## GitHub 部署状态
 
-本机全渠道发布和校验成功后，发布工具向 GitHub 的 `release` environment 写入绑定版本与源码 SHA 的成功 deployment，页面链接到正式 Release。历史失败保留，不将旧失败改为成功；单渠道补发、演练和失败发布不声明全渠道部署成功。
+本机全渠道发布和校验成功后，发布工具向 GitHub 的 `release` environment 写入绑定版本与源码 SHA 的成功 deployment，页面链接到正式 Release。历史失败保留，不将旧失败改为成功；单渠道补发后也会重新核验四个渠道。只有四个渠道均已核验才同步成功状态，演练不会触发同步。
 
 状态回写与软件渠道分开记录。若渠道已全部成功但状态回写失败，`release-status.json` 保持真实的 `complete=true`，同时记录 `deployment.state=reporting_failed`。只重试状态回写，不重建或重发包：
 

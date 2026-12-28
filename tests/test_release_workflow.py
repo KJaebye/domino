@@ -46,6 +46,23 @@ class ReleaseWorkflowTests(DistributionFixture):
         return json.dumps({'urls': [{'filename': name, 'digests': {'sha256': '0' * 64 if name == conflict else digest}}
                                     for name, digest in self.package_sums.items() if name not in missing]}).encode()
 
+    def test_recover_draft_only_with_matching_files(self):
+        name, digest = next(iter(self.plan['files'].items()))
+        for asset in [{'name': name, 'digest': 'sha256:' + '0' * 64},
+                      {'name': 'unexpected', 'digest': 'sha256:' + digest}]:
+            draft = {'id': 1, 'draft': True, 'prerelease': False, 'assets': [asset]}
+            with patch.object(release, 'release_for_tag', return_value=draft), \
+                    patch.object(release.subprocess, 'run') as upload, self.assertRaises(ValueError):
+                release.publish_github(self.work)
+            upload.assert_not_called()
+
+    def test_recovery_cannot_move_to_another_commit(self):
+        remote = {'draft': False, 'prerelease': False, 'assets': [
+            {'name': name, 'digest': 'sha256:' + digest} for name, digest in self.plan['files'].items()]}
+        with patch.object(release, 'release_for_tag', return_value=remote), \
+                patch.object(release, 'api', return_value={'sha': 'f' * 40}), self.assertRaisesRegex(ValueError, 'tag'):
+            release.verify_github(self.work)
+
     def test_recovery_rechecks_all_channels_without_promoting_prior_results(self):
         attempts = {'prepare': 'success', 'github': 'success', 'apt': 'success'}
         def unavailable(work, channel):
