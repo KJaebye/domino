@@ -176,7 +176,7 @@ def release_for_tag(repository, tag):
     raise ValueError('GitHub release listing is incomplete; refusing to create another draft')
 
 
-def resolve(work, repo, requested, tap_repo=None, apt_url=None, apt_repo=None):
+def resolve(work, repo, requested, tap_repo=None, apt_url=None, apt_repo=None, *, resume_draft=False):
     requested = version(requested)
     repo = prepare_channels.repository_name(repo)
     tap_repo = prepare_channels.repository_name(tap_repo or repo.split('/')[0] + '/homebrew-tap')
@@ -201,14 +201,14 @@ def resolve(work, repo, requested, tap_repo=None, apt_url=None, apt_repo=None):
     if ref['type'] != 'commit' or not re.fullmatch('[a-f0-9]{40}', ref['sha']):
         raise ValueError('Release tag does not resolve to a commit')
     existing = release_for_tag(repo, 'v' + requested)
-    if existing and (existing['draft'] or existing['prerelease']):
+    if existing and (existing['prerelease'] or (existing['draft'] and not resume_draft)):
         raise ValueError('Resume only published stable releases; inspect the draft first')
     plan = {'schema': 1, 'version': requested, 'repository': repo, 'source_sha': ref['sha'],
             'tap_repository': tap_repo, 'apt_repository': apt_repo, 'apt_url': apt_url.rstrip('/') + '/',
-            'existing_release': existing is not None, 'assets': existing['assets'] if existing else []}
+            'existing_release': bool(existing and not existing['draft']), 'assets': existing['assets'] if existing else []}
     work.mkdir(parents=True, exist_ok=False)
     write_json(work / 'plan.json', plan)
-    outputs(version=requested, source_sha=ref['sha'], existing_release=existing is not None)
+    outputs(version=requested, source_sha=ref['sha'], existing_release=plan['existing_release'])
     return plan
 
 
@@ -242,7 +242,7 @@ def pypi_files(work):
     return sums
 
 
-def prepare(work, source, candidate=None, existing_deb=None):
+def prepare(work, source, candidate=None, existing_deb=None, *, inspect_only=False):
     plan = plan_at(work)
     requested = plan['version']
     actual_sha = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
@@ -268,7 +268,7 @@ def prepare(work, source, candidate=None, existing_deb=None):
             raise ValueError('; '.join(candidate_review['blockers']))
         original = candidate / 'output/dist/release'
         existing_deb = candidate / f'output/dist/distribution/domino-proxy_{requested}-1_all.deb'
-        if plan['existing_release']:
+        if plan['existing_release'] and not inspect_only:
             # Channel recovery always takes the official bytes as its source of
             # truth. The same reviewed candidate may corroborate them; it can
             # never replace them or introduce a different same-version build.
@@ -368,6 +368,10 @@ def publish_github(work):
         if name in remote and remote[name] != 'sha256:' + digest:
             raise ValueError('Existing GitHub release file conflicts: ' + name)
     missing = [name for name in plan['files'] if name not in remote]
+    if existing and existing.get('prerelease'):
+        raise ValueError('Cannot promote a prerelease')
+    if existing and existing['draft'] and set(remote) - set(plan['files']):
+        raise ValueError('Unexpected assets in existing draft')
     if existing and not existing['draft']:
         if missing:
             raise ValueError('Published GitHub release has missing original assets')
@@ -800,15 +804,83 @@ def local_credentials(directory, channel):
                 os.environ.update(saved)
 
 
-def publish_local(work, repo, requested, selected, credentials, dry_run=False, candidate=None):
+CHANNELS = ('github', 'pypi', 'brew', 'apt')
+APT_PUBLIC_FINGERPRINT = '61ADCFADCDBE96102419F2797501FC6C688FCF00'
+
+
+def verify_github(work):
+    plan = validate_inputs(work)
+    repo, tag = plan['repository'], 'v' + plan['version']
+    remote = release_for_tag(repo, tag)
+    if not remote or remote['draft'] or remote['prerelease']:
+        raise ValueError('A published stable GitHub release is required')
+    if api(f'repos/{repo}/commits/{tag}')['sha'] != plan['source_sha']:
+        raise ValueError('Published tag changed')
+    assets = {item['name']: item.get('digest') for item in remote['assets']}
+    if any(assets.get(name) != 'sha256:' + digest for name, digest in plan['files'].items()):
+        raise ValueError('GitHub assets differ from the original candidate')
+
+
+def check_public_channel(work, channel):
+    if channel == 'github':
+        verify_github(work)
+    elif channel == 'pypi':
+        if pypi_missing(work):
+            raise ValueError('PyPI files missing')
+    elif channel == 'brew':
+        verify_brew(work)
+    elif channel == 'apt':
+        previous = os.environ.get('APT_GPG_FINGERPRINT')
+        try:
+            os.environ['APT_GPG_FINGERPRINT'] = APT_PUBLIC_FINGERPRINT
+            verify_apt(work)
+        finally:
+            if previous is None:
+                os.environ.pop('APT_GPG_FINGERPRINT', None)
+            else:
+                os.environ['APT_GPG_FINGERPRINT'] = previous
+    else:
+        raise ValueError('Unknown channel')
+
+
+def reconcile(work, selected, attempts, *, inspection=False):
+    """Only live, version-bound checks count. Never promote a dry run or a stale success."""
+    plan = validate_inputs(work)
+    states, errors = {}, {}
+    for channel in CHANNELS:
+        try:
+            check_public_channel(work, channel)
+            states[channel] = 'verified'
+        except Exception as exc:
+            states[channel] = 'failed' if attempts.get(channel) == 'failure' else 'unverified'
+            errors[channel] = type(exc).__name__
+    complete = all(value == 'verified' for value in states.values())
+    report = {'version': plan['version'], 'source_sha': plan['source_sha'], 'dry_run': False,
+              'repository': plan['repository'], 'selected': selected, 'inspection': inspection,
+              'complete': complete, 'request_complete': complete if selected == 'all' else states[selected] == 'verified',
+              'jobs': {'prepare': 'success', **{name: 'success' if state == 'verified' else 'failure'
+                                             for name, state in states.items()}},
+              'channels': states, 'attempts': dict(attempts), 'verification_errors': errors}
+    write_json(work / 'release-status.json', report)
+    return report
+
+
+def publish_local(work, repo, requested, selected, credentials, dry_run=False, candidate=None, *, inspection=False):
     """One local workflow. Each channel has its own recoverable result."""
-    selected_channels = ['pypi', 'brew', 'apt'] if selected == 'all' else [selected]
+    if selected not in ('all', *CHANNELS):
+        raise ValueError('Unknown channel')
+    if (inspection or selected == 'github') and candidate is None:
+        raise ValueError('A sealed candidate is required')
+    selected_channels = [name for name in CHANNELS[1:] if selected in ('all', name)]
     previous_api = os.environ.get('RELEASE_LOCAL_API')
     os.environ['RELEASE_LOCAL_API'] = '1'
     results = {}
     try:
         resolve(work, repo, requested, os.environ.get('RELEASE_TAP_REPOSITORY') or None,
-                os.environ.get('RELEASE_APT_URL') or None, os.environ.get('RELEASE_APT_REPOSITORY') or None)
+                os.environ.get('RELEASE_APT_URL') or None, os.environ.get('RELEASE_APT_REPOSITORY') or None,
+                resume_draft=bool(candidate and (inspection or selected == 'github')))
+        if selected in CHANNELS[1:] and not plan_at(work)['existing_release']:
+            raise ValueError('Recover GitHub first; other channels cannot create a GitHub release')
         with tempfile.TemporaryDirectory(prefix='domino-tag-source-') as directory:
             source = Path(directory) / 'source'
             target = plan_at(work)['source_sha']
@@ -822,11 +894,15 @@ def publish_local(work, repo, requested, selected, credentials, dry_run=False, c
                 subprocess.run(['git', '-c', 'http.version=HTTP/1.1', 'clone', '--quiet', '--depth', '1',
                                 '--single-branch', '--branch', 'v' + requested,
                                 f'https://github.com/{repo}.git', str(source)], check=True, timeout=180)
-            prepare(work, source, candidate=candidate) if candidate is not None else prepare(work, source)
+            prepare(work, source, candidate=candidate, inspect_only=inspection)
+        if inspection:
+            return reconcile(work, 'all', {}, inspection=True)
         results['prepare'] = 'success'
         if dry_run:
             return summary(work, results, selected, True)
-        publish_github(work)
+        if selected in ('all', 'github'):
+            publish_github(work)
+        verify_github(work)
         results['github'] = 'success'
         for channel in selected_channels:
             try:
@@ -858,10 +934,12 @@ def publish_local(work, repo, requested, selected, credentials, dry_run=False, c
                 # libraries. Per-command stderr and the exception type identify failure.
                 detail = str(error) if isinstance(error, (ValueError, RuntimeError)) else type(error).__name__
                 print(channel + ': failed (' + detail + ')', file=sys.stderr)
-        report = summary(work, results, selected, False)
+        report = reconcile(work, selected, results)
+        if not report['request_complete']:
+            raise ValueError('Requested release channels are not verified; see release-status.json')
         if report['complete']:
             try:
-                report = record_deployment(work)
+                report = record_deployment(work, reuse_success=True)
                 print('deployment: verified')
             except Exception:
                 report['deployment'] = {'state': 'reporting_failed'}
@@ -876,7 +954,10 @@ def publish_local(work, repo, requested, selected, credentials, dry_run=False, c
             results['github'] = 'failure'
         if not (work / 'release-status.json').exists():
             try:
-                summary(work, results, selected, dry_run)
+                if results.get('prepare') == 'success' and not dry_run:
+                    reconcile(work, selected, results, inspection=inspection)
+                else:
+                    summary(work, results, selected, dry_run)
             except ValueError:
                 pass
         raise
@@ -887,7 +968,7 @@ def publish_local(work, repo, requested, selected, credentials, dry_run=False, c
             os.environ['RELEASE_LOCAL_API'] = previous_api
 
 
-def record_deployment(work):
+def record_deployment(work, *, reuse_success=False):
     """Report an already completed local release; never publish software here."""
     report = json.loads((work / 'release-status.json').read_text())
     plan = plan_at(work)
@@ -920,6 +1001,12 @@ def record_deployment(work):
     identity = deployment.get('id')
     if type(identity) is not int or deployment.get('sha') != sha or deployment.get('environment') != 'release':
         raise ValueError('GitHub returned an unexpected deployment identity')
+    if matches and reuse_success:
+        statuses = api(endpoint + '/' + str(identity) + '/statuses?per_page=1')
+        if statuses and statuses[0].get('state') == 'success':
+            report['deployment'] = {'state': 'success', 'id': identity, 'url': url}
+            write_json(work / 'release-status.json', report)
+            return report
     api(endpoint + '/' + str(identity) + '/statuses', data={
         'state': 'success', 'description': 'GitHub, PyPI, Homebrew and APT verified',
         'environment': 'release', 'environment_url': url, 'log_url': url, 'auto_inactive': True})
@@ -953,25 +1040,37 @@ def summary(work, results, selected, dry_run):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=['publish', 'resolve', 'prepare', 'publish-github', 'stage-pypi',
+    parser.add_argument('operation', choices=['publish', 'status', 'sync-status', 'resolve', 'prepare', 'publish-github', 'stage-pypi',
                                             'verify-pypi', 'verify-brew', 'publish-brew', 'prepare-apt', 'verify-apt', 'summary', 'record-deployment'])
     parser.add_argument('--work', type=Path)
     parser.add_argument('--source', type=Path, default=Path('.release-source'))
     parser.add_argument('--version', default=os.environ.get('RELEASE_VERSION'))
     parser.add_argument('--repo', default=os.environ.get('GITHUB_REPOSITORY', 'KJaebye/domino'))
     parser.add_argument('--install', action='store_true')
-    parser.add_argument('--channels', choices=['all', 'pypi', 'brew', 'apt'], default='all')
+    parser.add_argument('--channels', choices=['all', *CHANNELS], default='all')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--candidate', type=Path, help='Import an exact, fully checked stable CI candidate; never relabel a development build')
     parser.add_argument('--credentials-dir', type=Path, default=DEFAULT_CREDENTIALS_DIR)
     args = parser.parse_args()
     operation = args.operation
-    if operation == 'publish':
+    if operation in ('status', 'sync-status') and (args.dry_run or args.channels != 'all'):
+        parser.error('status always verifies all public channels')
+    if operation in ('publish', 'status', 'sync-status'):
         requested = version(args.version or '')
         work = args.work or prepare_channels.ROOT / 'dist' / f'local-release-{requested}-{time.time_ns()}'
         work.parent.mkdir(parents=True, exist_ok=True)
         result = publish_local(work, args.repo, requested, args.channels, args.credentials_dir, args.dry_run,
-                               candidate=args.candidate.resolve() if args.candidate else None)
+                               candidate=args.candidate.resolve() if args.candidate else None, inspection=operation != "publish")
+        if operation == 'sync-status':
+            if not result['complete']:
+                raise ValueError('Not all channels verified; deployment status was not changed')
+            os.environ['RELEASE_LOCAL_API'] = '1'
+            try:
+                result = record_deployment(work, reuse_success=True)
+            except Exception:
+                result['deployment'] = {'state': 'reporting_failed'}
+                write_json(work / 'release-status.json', result)
+                raise
         print(json.dumps({'work': str(work), **result}))
         return
     args.work = args.work or Path('release-work')

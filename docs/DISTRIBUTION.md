@@ -102,20 +102,17 @@ pipx ensurepath
 
 不要把旧 `domino` 发行包与新包装在同一个环境，两个发行包提供同名命令。旧开发环境先确认 `python -m pip show domino` 指向本项目，再卸载旧包、安装新包；不能误删同名的其他项目。也可以新建独立环境。
 
-## 一个本机流程发布三个渠道
+## 在 oetree-infra 发布和补发
 
-发布统一在开发机执行，不要求 GitHub Actions 有可用额度，也不把生产凭据放入 GitHub Secrets。下列 1.2.3 命令保留为已发布版本的维护示例。1.3.0 已由维护者在本机确认并完成发布；后续版本继续分别核对源码审批、标签、产物审核与正式发布授权。
+进入本机 oetree-infra 仓库。先用 `status` 核对公开渠道。示例中的版本已经发布，仅在确实需要恢复对应渠道时执行最后一条命令。
 
 ```bash
-# 只读演练，不读取生产签名私钥或上传文件
-.venv/bin/python scripts/release_channels.py publish --version 1.2.3 --channels all --dry-run
-
-# 正式同步三个渠道
-.venv/bin/python scripts/release_channels.py publish --version 1.2.3 --channels all
-
-# 只恢复某个渠道，另外两个不重复上传
-.venv/bin/python scripts/release_channels.py publish --version 1.2.3 --channels apt
+./release status domino --version 2.0.0
+./release prepare domino --version 2.0.0 --channel apt
+./release publish domino --version 2.0.0 --channel apt
 ```
+
+`--channel` 每次选择 `github`、`pypi`、`brew` 或 `apt` 之一，省略时为首次全渠道发布。补发确认短语包含渠道名。只有 GitHub 渠道可从同一封存候选补齐草稿。其他渠道使用已发布的原始文件，与审核记录和原始 Debian 包逐项校验。缺少正式 GitHub Release 时先恢复 GitHub。发布工具或项目清单变化时，用原 CI 候选重新审核，不移动标签、不重新构建。
 
 运行前本机应有 `gh`、Git / OpenSSH、GPG、Ruby，以及开发虚拟环境中的 build、twine。GitHub 操作沿用本机已有 `gh` / SSH 登录，不复制个人 GitHub 凭据到公开仓库。初次初始化的项目凭据位置见下表；正常发布不会创建仓库、密钥或提升软件版本。
 
@@ -130,7 +127,7 @@ pipx ensurepath
 
 已有版本直接复用 GitHub Release 原始 wheel、sdist、runtime 和校验清单，并核对其标签提交；不会因为修改发布流程而重建或覆盖软件。新版本须先有与源码版本一致的标签。软件产物只构建一次，失败后不替换同版本的不同内容。
 
-输出在新的 `dist/local-release-<版本>-<运行编号>/`。`release-status.json` 记录各渠道 `verified / failed / blocked`；三个渠道都通过时才记为 `complete=true`。补发单渠道使用 `request_complete` 表示该请求成功，不推断其他渠道状态。只读演练记为 `checked`。
+审核目录的 `release-status.json` 汇总最近一次公开核验结果，独立尝试目录保留原报告。`request_complete` 表示本次选择的渠道通过核验，只有四个渠道同时通过时 `complete` 才为真。演练不更新汇总。
 
 ### 自托管 CI 候选包与本机审核
 
@@ -156,12 +153,11 @@ pipx ensurepath
 稳定候选构建先运行 `candidate_release.py preflight`，拒绝 GitHub 已有 Release/draft、
 PyPI 已有同版本、APT/Homebrew 已有同版本或更高版本等情况。它只读取公开渠道。
 
-在获得发布授权后，既有本机发布入口可以导入该候选包：
+在 oetree-infra 中使用固定候选进行审核和预演。工具或项目清单变更后，重新审核同一个原始候选。
 
 ```bash
-# 只有正式标签已经存在、且候选来自相同稳定提交时才可执行；只读准备。
-.venv/bin/python scripts/release_channels.py publish --version X.Y.Z \
-  --candidate /path/to/private-ci-candidate --channels all --dry-run
+./release review domino --candidate /path/to/private-ci-candidate
+./release prepare domino --version X.Y.Z
 ```
 
 wheel、runtime、sdist 与 `.deb` 原样导入，不重新构建或重压缩发行包。Debian 原包的
@@ -209,7 +205,7 @@ APT 签名主公钥指纹：`61ADCFADCDBE96102419F2797501FC6C688FCF00`。公钥�
 
 APT 保留旧 pool 包和按摘要寻址的索引（By-Hash），避免客户端缓存不同步造成校验失败。推送前只允许公开 APT 文件进入仓库，拒绝私钥路径、符号链接和私钥正文。索引与签名可以更新，已经发布的同版本 `.deb` 不替换。
 
-网络请求有限重试。渠道失败后可以重新运行同一版本，或用 `--channels` 只补发失败渠道；已存在且摘要一致的文件跳过。版本冲突、降级、签名不匹配直接失败。原始软件变更仍需新的软件版本，发布工具修复则继续分发原始产物。
+网络请求有限重试。渠道失败后可以重新运行同一版本，或用 `--channel` 只补发失败渠道；已存在且摘要一致的文件跳过。版本冲突、降级、签名不匹配直接失败。原始软件变更仍需新的软件版本，发布工具修复则继续分发原始产物。
 
 ### 分发维护记录
 
@@ -270,12 +266,12 @@ CLI 包升级不等于内核升级，不重启服务、不改节点与系统代�
 
 ## GitHub 部署状态
 
-本机全渠道发布和校验成功后，发布工具向 GitHub 的 `release` environment 写入绑定版本与源码 SHA 的成功 deployment，页面链接到正式 Release。历史失败保留，不将旧失败改为成功；单渠道补发、演练和失败发布不声明全渠道部署成功。
+本机全渠道发布和校验成功后，发布工具向 GitHub 的 `release` environment 写入绑定版本与源码 SHA 的成功 deployment，页面链接到正式 Release。历史失败保留，不将旧失败改为成功；单渠道补发后也会重新核验四个渠道。只有四个渠道均已核验才同步成功状态，演练不会触发同步。
 
 状态回写与软件渠道分开记录。若渠道已全部成功但状态回写失败，`release-status.json` 保持真实的 `complete=true`，同时记录 `deployment.state=reporting_failed`。只重试状态回写，不重建或重发包：
 
 ```bash
-.venv/bin/python scripts/release_channels.py record-deployment --work /实际发布工作目录
+./release sync-status domino --version 2.0.0
 ```
 
-此命令只接受完整成功报告，重新核对正式 Release 和版本标签源码，复用同版本 deployment，使用本机已有 gh 登录。下载中心镜像同步及真实平台安装验收仍单独核对。
+此命令在 oetree-infra 仓库内运行，先检查所有渠道，重新核对正式 Release 和版本标签源码，复用同版本 deployment，使用本机已有 gh 登录。下载中心镜像同步及真实平台安装验收仍单独核对。

@@ -46,6 +46,81 @@ class ReleaseWorkflowTests(DistributionFixture):
         return json.dumps({'urls': [{'filename': name, 'digests': {'sha256': '0' * 64 if name == conflict else digest}}
                                     for name, digest in self.package_sums.items() if name not in missing]}).encode()
 
+    def test_recover_draft_only_with_matching_files(self):
+        name, digest = next(iter(self.plan['files'].items()))
+        for asset in [{'name': name, 'digest': 'sha256:' + '0' * 64},
+                      {'name': 'unexpected', 'digest': 'sha256:' + digest}]:
+            draft = {'id': 1, 'draft': True, 'prerelease': False, 'assets': [asset]}
+            with patch.object(release, 'release_for_tag', return_value=draft), \
+                    patch.object(release.subprocess, 'run') as upload, self.assertRaises(ValueError):
+                release.publish_github(self.work)
+            upload.assert_not_called()
+
+    def test_recovery_cannot_move_to_another_commit(self):
+        remote = {'draft': False, 'prerelease': False, 'assets': [
+            {'name': name, 'digest': 'sha256:' + digest} for name, digest in self.plan['files'].items()]}
+        with patch.object(release, 'release_for_tag', return_value=remote), \
+                patch.object(release, 'api', return_value={'sha': 'f' * 40}), self.assertRaisesRegex(ValueError, 'tag'):
+            release.verify_github(self.work)
+
+    def test_recovery_rechecks_all_channels_without_promoting_prior_results(self):
+        attempts = {'prepare': 'success', 'github': 'success', 'apt': 'success'}
+        def unavailable(work, channel):
+            if channel == 'brew':
+                raise RuntimeError('sensitive details')
+        with patch.object(release, 'check_public_channel', side_effect=unavailable) as checks:
+            report = release.reconcile(self.work, 'apt', attempts)
+        self.assertEqual(checks.call_count, 4)
+        self.assertTrue(report['request_complete'])
+        self.assertFalse(report['complete'])
+        self.assertEqual(report['channels']['brew'], 'unverified')
+        self.assertNotIn('sensitive', json.dumps(report))
+        with patch.object(release, 'check_public_channel'):
+            report = release.reconcile(self.work, 'all', {'pypi': 'failure'}, inspection=True)
+        self.assertTrue(report['complete'])
+        self.assertEqual(report['attempts']['pypi'], 'failure')
+        self.assertEqual(report['channels']['pypi'], 'verified')
+
+    def test_single_channel_never_writes_another_channel(self):
+        from contextlib import ExitStack
+        creds = self.root / 'keys'
+        creds.mkdir()
+        (creds / 'state.json').write_text(json.dumps({'apt_fingerprint': release.APT_PUBLIC_FINGERPRINT}))
+        for selected in release.CHANNELS:
+            with self.subTest(channel=selected), ExitStack() as stack:
+                def mock(name):
+                    return stack.enter_context(patch.object(release, name))
+                for name in ['resolve', 'prepare', 'verify_github', 'verify_apt', 'verify_brew',
+                             'check_public_channel', 'local_credentials']:
+                    mock(name)
+                stack.enter_context(patch.object(release.subprocess, 'run'))
+                mock('record_deployment').side_effect = lambda work, **kw: json.loads((work / 'release-status.json').read_text())
+                writes = {k: mock(v) for k, v in zip(release.CHANNELS, ['publish_github',
+                          'publish_pypi_local', 'publish_brew', 'publish_apt_git'])}
+                mock('prepare_apt').return_value = True
+                report = release.publish_local(self.work, self.plan['repository'], self.requested, selected,
+                                               creds, candidate=self.root / 'frozen')
+                self.assertTrue(report['complete'])
+                self.assertEqual([k for k, v in writes.items() if v.called], [selected])
+
+    def test_non_github_recovery_cannot_bootstrap_release(self):
+        release.write_json(self.work / 'plan.json', dict(self.plan, existing_release=False))
+        with patch.object(release, 'resolve'), patch.object(release, 'publish_github') as publish, \
+                self.assertRaisesRegex(ValueError, 'Recover GitHub'):
+            release.publish_local(self.work, self.plan['repository'], self.requested, 'apt', self.root,
+                                  candidate=self.root)
+        publish.assert_not_called()
+
+    def test_status_does_not_upload_or_report_deployment(self):
+        with patch.object(release, 'resolve'), patch.object(release, 'prepare'), \
+                patch.object(release.subprocess, 'run'), patch.object(release, 'check_public_channel'), \
+                patch.object(release, 'publish_github') as publish, patch.object(release, 'record_deployment') as record:
+            report = release.publish_local(self.work, self.plan['repository'], self.requested, 'all', self.root,
+                                           candidate=self.root, inspection=True)
+        self.assertTrue(report['inspection'])
+        publish.assert_not_called()
+        record.assert_not_called()
+
     def test_pypi_resume_skips_matching_files_and_uploads_only_the_missing_file(self):
         first = next(iter(self.packages))
         with patch.object(release, 'fetch', return_value=self.pypi_response(missing=[first])):
@@ -443,6 +518,17 @@ class ReleaseWorkflowTests(DistributionFixture):
             release.record_deployment(self.work)
         self.assertEqual(len(remote.call_args_list), 3)
         self.assertTrue(remote.call_args_list[-1].args[0].endswith('/42/statuses'))
+
+    def test_status_sync_does_not_duplicate_existing_success(self):
+        self.completed_report()
+        deployment = {'id': 42, 'sha': self.plan['source_sha'], 'environment': 'release',
+                      'payload': {'version': self.requested}}
+        with patch.object(release, 'release_for_tag', return_value={'draft': False, 'prerelease': False}), \
+                patch.object(release, 'api', side_effect=[{'sha': self.plan['source_sha']}, [deployment],
+                                                         [{'state': 'success'}]]) as remote:
+            result = release.record_deployment(self.work, reuse_success=True)
+        self.assertEqual(result['deployment']['state'], 'success')
+        self.assertTrue(all('data' not in call.kwargs for call in remote.call_args_list))
 
     def test_deployment_rejects_changed_tag_or_draft_before_writing(self):
         self.completed_report()
