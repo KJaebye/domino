@@ -183,7 +183,7 @@ def preflight():
     return {'version': requested, 'unpublished': True, 'publication_allowed': False}
 
 
-def doctor(directory):
+def doctor(directory, channel="all"):
     """Inspect credential-file metadata and public keys without reading secrets."""
     directory = directory.expanduser().resolve()
     home = directory / 'gnupg'
@@ -202,7 +202,7 @@ def doctor(directory):
     pypi = file_ready(release_channels.PYPI_TOKEN_FILE)
     apt = file_ready(release_channels.APT_PASSPHRASE_FILE)
     identity = False
-    expected = '61ADCFADCDBE96102419F2797501FC6C688FCF00'
+    expected = release_channels.APT_PUBLIC_FINGERPRINT
     if layout and state.get('apt_fingerprint') == expected and shutil.which('gpg'):
         listing = subprocess.run(['gpg', '--homedir', str(home), '--batch', '--no-autostart',
                                   '--no-auto-check-trustdb', '--with-colons', '--with-keygrip',
@@ -214,11 +214,11 @@ def doctor(directory):
                     and not private.stat().st_mode & 0o077)
     app = Path.home() / '.local/share/domino-agent/state.json'
     blockers = []
-    if pypi is not True:
+    if channel in ('all', 'pypi') and not pypi:
         blockers.append('The owner-only PyPI token TXT file is missing or invalid')
-    if not layout or not identity:
+    if channel in ('all', 'apt') and not (layout and identity):
         blockers.append('Restore the existing restricted APT signing directory and pinned signing identity')
-    if apt is not True:
+    if channel in ('all', 'apt') and not apt:
         blockers.append('The owner-only APT signing-passphrase TXT file is missing or invalid')
     return {'schema': 1, 'production_secrets_read': False, 'published': False,
             'credential_storage': 'text-files', 'credentials_dir': str(directory),
@@ -232,6 +232,7 @@ def doctor(directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=['review', 'preflight', 'doctor'])
+    parser.add_argument('--channel', choices=['all', *release_channels.CHANNELS], default='all')
     parser.add_argument('--candidate', type=Path)
     parser.add_argument('--source', type=Path)
     parser.add_argument('--smoke', action='store_true')
@@ -241,7 +242,7 @@ def main():
     if args.operation == 'preflight':
         result = preflight()
     elif args.operation == 'doctor':
-        result = doctor(args.credentials_dir)
+        result = doctor(args.credentials_dir, args.channel)
     else:
         if not args.candidate or not args.source:
             parser.error('review requires --candidate and --source')
