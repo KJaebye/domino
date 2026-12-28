@@ -1,41 +1,64 @@
 #!/usr/bin/env python3
-"""Fetch a hash-verified disposable core for CI; never install a service."""
+"""Download a digest-verified disposable Mihomo binary for CI only."""
 import argparse
 import gzip
 import hashlib
 import json
 from pathlib import Path
 import platform
-import sys
+import re
 import tempfile
+from urllib.request import Request, urlopen
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1] / "src"))
-import domino_cli as cli
-from domino_resources import release_url
+REPO = 'MetaCubeX/mihomo'
+
+
+def download(url):
+    with urlopen(Request(url, headers={'User-Agent': 'Domino-CI'}), timeout=90) as response:
+        if not response.url.startswith('https://'):
+            raise ValueError('Invalid download redirect')
+        return response.read()
+
+
+def core(metadata, requested, system, machine):
+    tag = metadata['tag_name']
+    if not re.fullmatch(r'v\d+\.\d+\.\d+', tag) or requested not in ('latest', tag):
+        raise ValueError('Core release version mismatch')
+    arch = {'arm64': 'arm64', 'aarch64': 'arm64', 'x86_64': 'amd64-v1', 'amd64': 'amd64-v1'}[machine.lower()]
+    if system not in ('darwin', 'linux'):
+        raise ValueError('Unsupported test platform')
+    name = f'mihomo-{system}-{arch}-{tag}.gz'
+    asset, = [a for a in metadata['assets'] if a['name'] == name]
+    url = f'https://github.com/{REPO}/releases/download/{tag}/{name}'
+    if asset['browser_download_url'] != url:
+        raise ValueError('Unexpected test core URL')
+    data = download(url)
+    if asset.get('digest') != 'sha256:' + hashlib.sha256(data).hexdigest():
+        raise ValueError('Core digest mismatch')
+    return gzip.decompress(data)
 
 
 def main():
-    parser=argparse.ArgumentParser()
-    parser.add_argument('--version',default='v1.19.33')
-    parser.add_argument('--output',type=Path,required=True)
-    parser.add_argument('--release-json',type=Path,help='Release metadata already fetched by authenticated CI')
-    args=parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix='domino-test-core-') as work:
-        work=Path(work)
-        metadata=args.release_json or work/'release.json'
-        if not args.release_json:
-            cli.download(release_url(args.version,cli.RELEASE_API),metadata)
-        tag,asset=cli.release_asset(json.loads(metadata.read_text()),cli.normalize_arch(platform.machine()),platform.system().lower())
-        if args.version != 'latest' and tag != args.version:
-            raise RuntimeError('Core release version mismatch')
-        archive=work/'core.gz'
-        cli.download(asset['browser_download_url'],archive)
-        if hashlib.sha256(archive.read_bytes()).hexdigest()!=asset['digest'].split(':')[1]:
-            raise RuntimeError('Core digest mismatch')
-        args.output.parent.mkdir(parents=True,exist_ok=True)
-        cli.private_write(args.output,gzip.decompress(archive.read_bytes()))
-        args.output.chmod(0o755)
-        print(json.dumps({'version':tag,'platform':platform.system(),'arch':platform.machine(),'installed_service':False}))
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--version', default='v1.19.33')
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--release-json', type=Path)
+    args = parser.parse_args()
+    if not re.fullmatch(r'latest|v\d+\.\d+\.\d+', args.version):
+        parser.error('Expected latest or a vX.Y.Z release')
+    ref = 'latest' if args.version == 'latest' else 'tags/' + args.version
+    metadata = json.loads(args.release_json.read_bytes() if args.release_json else
+                          download(f'https://api.github.com/repos/{REPO}/releases/{ref}'))
+    binary = core(metadata, args.version, platform.system().lower(), platform.machine())
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=args.output.parent) as directory:
+        staged = Path(directory) / 'mihomo'
+        staged.write_bytes(binary)
+        staged.chmod(0o755)
+        staged.replace(args.output)
+    print(json.dumps({'version': metadata['tag_name'], 'platform': platform.system(),
+                      'arch': platform.machine(), 'installed_service': False}))
 
 
-if __name__=='__main__': main()
+if __name__ == '__main__':
+    main()

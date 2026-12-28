@@ -10,8 +10,6 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import domino_cli
-import domino_install
 from scripts import build_distribution as distro
 from scripts import build_release
 
@@ -274,36 +272,3 @@ class DistributionTests(DistributionFixture):
         self.assertNotIn('system bin/"domino-install"', formula)
         self.assertIn('from domino_install import #{entry}', formula)
         self.assertIn('def caveats', formula)
-
-    def test_local_initialization_sets_cli_owner_without_inheriting_bundle_owner(self):
-        args = domino_cli.build_parser().parse_args(['init', '--batch', '--bundle', 'synthetic.tar.gz'])
-        def unpack(path, destination):
-            (destination / 'manifest.json').write_text('{"package_managed_cli":true}')
-        for managed in [True, False]:
-            def backend_run(command, **kwargs):
-                manifest = json.loads((Path(command[-1]) / 'manifest.json').read_text())
-                self.assertEqual(manifest['package_managed_cli'], managed)
-            with patch.object(domino_cli, 'PACKAGE_MANAGED', managed), \
-                    patch.object(domino_cli.Path, 'home', return_value=self.root), \
-                    patch.object(domino_cli, 'cache_dir', return_value=self.root), \
-                    patch.object(domino_cli, 'local_target', return_value='arm64'), \
-                    patch.object(domino_cli, 'unpack_bundle', side_effect=unpack), \
-                    patch.object(domino_cli, 'copy_cli'), \
-                    patch.object(domino_cli, 'run', side_effect=backend_run), \
-                    patch('builtins.print'):
-                domino_cli.initialize(args)
-
-    def test_package_entries_keep_ownership_through_nested_cli_and_restore_context(self):
-        for entry, installing in [(domino_install.package_cli, False), (domino_install.package_install, True)]:
-            def invoked(args, **kwargs):
-                self.assertTrue(domino_cli.PACKAGE_MANAGED)
-                self.assertEqual(kwargs, {'installing': installing})
-                raise RuntimeError('synthetic initialization failure')
-            with patch.object(domino_install, 'cli_main', side_effect=invoked):
-                with self.assertRaises(RuntimeError):
-                    entry(['--batch'])
-            self.assertFalse(domino_cli.PACKAGE_MANAGED)
-
-
-if __name__ == '__main__':
-    unittest.main()

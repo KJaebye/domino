@@ -1,6 +1,6 @@
 # 参与 Domino 2.0 开发
 
-使用 Go 1.19 或更高版本和 Make。CLI、终端界面、SSH 和 Agent 共享 `cmd/domino` 中的实现。帮助与协议在 `cmd/domino/assets`，应用图标由 `src/domino_assets` 嵌入。旧版代码只用于兼容性对照和 1.x 维护。
+使用 Go 1.19 或更高版本和 Make。CLI、终端界面、SSH 和 Agent 共享 `cmd/domino` 中的实现。帮助与协议在 `cmd/domino/assets`，应用图标由 `src/domino_assets` 嵌入。1.x 实现可在 Git 标签 `v1.3.5` 查阅。
 
 macOS 的独立 Go 启动器位于 `cmd/domino-launcher`。`make build` 和 `make cross` 会先生成两种架构的启动器，禁用仓库版本戳，随后将压缩文件嵌入 CLI。安装时只取本机架构，对应用生成 UUID、签名并校验。构建过程使用 `gzip`，运行时无需编译工具。
 
@@ -20,6 +20,15 @@ make package
 集成测试使用显式提供的、经过校验的 Mihomo 可执行文件。准备方法见 [CI](.github/workflows/verify.yml)。完整终端测试需要 Bash 和 Zsh，竞态检测需要平台编译工具。未设置内核路径时会跳过相关用例。
 
 macOS 可用 `DOMINO_TEST_LAUNCHD=1` 启用临时 LaunchAgent 测试。默认用回环地址验证转发。需要本机私网 DIRECT 对照时，传入 `DOMINO_TEST_LAN_IP="$(ipconfig getifaddr en0)"`。测试会为 Domino LAN Test 注册独立临时应用，启动系统 nc 监听该地址的随机端口，比较直连、独立内核和两次启动结果，退出时注销并清理。首次访问可能触发网络授权。不要同时设置 `DOMINO_TEST_LAN_URL`。如需自行提供受控 HTTP 服务，可在独立终端运行 `go run cmd/domino/testdata/lan.go "$(ipconfig getifaddr en0)"`，将打印的地址作为 `DOMINO_TEST_LAN_URL` 传给验证进程。仅在 en0 为本机私网接口时使用该示例。服务仅对本机的随机路径返回 204，15 分钟后退出。
+
+完整回归包含 Go 竞态检测、跨平台包检查和发布工具测试。Python 只用于维护和打包。
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install 'build>=1' 'twine>=5' 'packaging>=23'
+.venv/bin/python scripts/fetch_test_core.py --output build/test-mihomo
+DOMINO_TEST_CORE="$PWD/build/test-mihomo" .venv/bin/python scripts/verify.py --require-core
+```
 
 ## 提交与发布
 

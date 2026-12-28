@@ -188,3 +188,27 @@ func TestUpgradeDispatch(t *testing.T) {
 		t.Fatal("unexpected policy write")
 	}
 }
+
+func TestStandaloneUpgradeNotice(t *testing.T) {
+	a := newApp(t.TempDir())
+	if packageLauncher(filepath.Join(a.home, ".local/share/domino/cli/domino")) != "" {
+		t.Fatal("standalone treated as managed package")
+	}
+	for _, zh := range []bool{false, true} {
+		a.zh = zh
+		for _, mode := range [][2]bool{{false, false}, {true, false}, {false, true}} {
+			var out strings.Builder
+			err := a.reportUpgrade(&out, releaseReply(t, nextRelease), mode[0], mode[1], nil)
+			if (err != nil) != mode[0] {
+				t.Fatal(err)
+			}
+			msg := out.String()
+			if err != nil {
+				msg = err.Error()
+			}
+			if strings.Contains(msg, "domino upgrade") || !strings.Contains(msg, "/releases/tag/v99.0.0") {
+				t.Fatal(msg)
+			}
+		}
+	}
+}

@@ -7,7 +7,6 @@ This is a documentation asset generator; it never reads a Domino installation.
 from __future__ import annotations
 
 import argparse
-import ast
 import math
 from pathlib import Path
 
@@ -27,11 +26,7 @@ BOUNDS = ((0, 3), (4, 7), (8, 13), (14, 15), (16, 20), (21, 24))
 
 
 def glyphs():
-    # Parse the literal rather than importing application code or probing runtime.
-    tree = ast.parse((ROOT / 'src/domino_tui.py').read_text())
-    lines = next(ast.literal_eval(node.value) for node in tree.body
-                 if isinstance(node, ast.Assign) and any(
-                     isinstance(target, ast.Name) and target.id == 'PIXEL_LOGO_LINES' for target in node.targets))
+    lines = ('█▀▄ █▀█ █▄ ▄█ █ █▄ █ █▀█', '█ █ █ █ █ ▀ █ █ █ ▀█ █ █', '▀▀  ▀▀▀ ▀   ▀ ▀ ▀  ▀ ▀▀▀')
     assert all(len(line) == 24 for line in lines)
     result = []
     for left, right in BOUNDS:

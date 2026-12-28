@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import shutil
 import socket
 import ssl
 import subprocess
@@ -25,8 +26,11 @@ class MacDirectSimulationTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix='domino-direct-simulation-')
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        self.core = str(Path(CORE).resolve())
-        self.assertTrue(Path(self.core).is_file())
+        # launchd may not read the developer's Documents folder. Keep the
+        # executable with the disposable configuration, as the Go fixture does.
+        self.core = str(self.root / 'mihomo')
+        shutil.copyfile(CORE, self.core)
+        Path(self.core).chmod(0o700)
 
     @contextmanager
     def proxy(self, agent):

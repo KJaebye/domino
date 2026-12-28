@@ -15,20 +15,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.x'
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.9'
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: eccb8b0935e55c448af1e5e518bec37a479ef93c # Real 0.17.5 upgrade baseline
-          path: .baseline
-          persist-credentials: false
-      - run: python -m pip install '.[dev]'
+      - run: python -m pip install 'build>=1' 'twine>=5' 'packaging>=23'
       - run: python -m unittest tests.test_channels tests.test_distribution tests.test_release -q
       - run: python scripts/build_release.py && python scripts/verify_artifacts.py
       - name: Build the previous release and test pip upgrade and removal
         run: |
-          python .baseline/scripts/build_release.py
+          sh scripts/fetch_baseline.sh .baseline/dist/release
           python scripts/verify_pip.py --previous-release .baseline/dist/release
           python scripts/build_distribution.py --release .baseline/dist/release --output /tmp/domino-previous-distribution
       - name: Build a signed apt repository with a disposable CI key
@@ -44,7 +42,7 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           source = Path('/tmp/domino-channels/apt-site/domino.sources').read_text()
-          source = source.replace('https://kjaebye.github.io/domino-apt/', 'file:/tmp/domino-distribution/apt/')
+          source = source.replace('https://downloads.oetree.cc/domino/apt/', 'file:/tmp/domino-distribution/apt/')
           Path('/tmp/domino-ci.sources').write_text(source)
           PY
           rm -rf "$GNUPGHOME"
@@ -53,13 +51,13 @@ jobs:
         run: |
           sudo apt-get update -o Dir::Etc::sourcelist=/tmp/domino-ci.sources -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0
           sudo apt-get install -y --no-install-recommends /tmp/domino-previous-distribution/*.deb
-          test "$(/usr/bin/domino --version)" = 0.17.5
+          test "$(/usr/bin/domino --version)" = 1.3.5
           temporary_home="$(mktemp -d)"
           HOME="$temporary_home" /usr/bin/domino --help
           test -z "$(ls -A "$temporary_home")"
           python scripts/package_home.py seed "$temporary_home" /tmp/domino-home.json
           sudo env HOME="$temporary_home" apt-get install -y --only-upgrade --no-install-recommends -o Dir::Etc::sourcelist=/tmp/domino-ci.sources -o Dir::Etc::sourceparts=- domino-proxy
-          test "$(dpkg-query -W -f='${Version}' domino-proxy)" = "$(python -c 'import domino_cli; print(domino_cli.VERSION)')-1"
+          test "$(dpkg-query -W -f='${Version}' domino-proxy)" = "$(python -c 'from pathlib import Path; from scripts.native_release import version_at; print(version_at(Path.cwd()))')-1"
           dpkg-deb --info /tmp/domino-distribution/*.deb
           test -z "$(dpkg-query -L domino-proxy | grep -E '/(systemd|LaunchAgents)/' || true)"
           HOME="$temporary_home" /usr/bin/domino --version
@@ -84,16 +82,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.x'
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.13'
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: eccb8b0935e55c448af1e5e518bec37a479ef93c # Real 0.17.5 upgrade baseline
-          path: .baseline
-          persist-credentials: false
-      - run: python -m pip install '.[dev]' && python scripts/build_release.py
-      - run: python .baseline/scripts/build_release.py
+      - run: python -m pip install 'build>=1' 'twine>=5' 'packaging>=23' && python scripts/build_release.py
+      - run: sh scripts/fetch_baseline.sh .baseline/dist/release
       - name: Install, upgrade and remove from a local, unpublished tap
         shell: bash
         env:
@@ -118,13 +114,13 @@ jobs:
           PY
           brew install domino-ci/local/domino
           temporary_home="$(mktemp -d)"
-          test "$(HOME="$temporary_home" "$(brew --prefix domino-ci/local/domino)/bin/domino" --version)" = 0.17.5
+          test "$(HOME="$temporary_home" "$(brew --prefix domino-ci/local/domino)/bin/domino" --version)" = 1.3.5
           test -z "$(ls -A "$temporary_home")"
           python scripts/package_home.py seed "$temporary_home" /tmp/domino-home.json
           cp /tmp/domino-upgrade.rb "$(brew --repository domino-ci/local)/Formula/domino.rb"
           HOME="$temporary_home" HOMEBREW_NO_AUTO_UPDATE=1 brew upgrade domino-ci/local/domino
           brew test domino-ci/local/domino
-          test "$(HOME="$temporary_home" "$(brew --prefix domino-ci/local/domino)/bin/domino" --version)" = "$(python -c 'import domino_cli; print(domino_cli.VERSION)')"
+          test "$(HOME="$temporary_home" "$(brew --prefix domino-ci/local/domino)/bin/domino" --version)" = "$(python -c 'from pathlib import Path; from scripts.native_release import version_at; print(version_at(Path.cwd()))')"
           python scripts/package_home.py check "$temporary_home" /tmp/domino-home.json
           prefix="$(brew --prefix domino-ci/local/domino)"
           HOME="$temporary_home" brew uninstall --force domino-ci/local/domino

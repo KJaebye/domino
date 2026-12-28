@@ -124,7 +124,15 @@ func latestStable(transport http.RoundTripper) (string, error) {
 }
 
 func (a *app) checkUpgrade(install, startup bool) error {
-	return a.reportUpgrade(os.Stdout, http.DefaultTransport, install, startup, a.installUpgrade)
+	path, err := runningCLI()
+	if err != nil {
+		return err
+	}
+	apply := a.installUpgrade
+	if packageLauncher(path) == "" {
+		apply = nil
+	}
+	return a.reportUpgrade(os.Stdout, http.DefaultTransport, install, startup, apply)
 }
 
 func (a *app) reportUpgrade(out io.Writer, transport http.RoundTripper, install, startup bool, apply func(string, bool) error) error {
@@ -149,6 +157,18 @@ func (a *app) reportUpgrade(out io.Writer, transport http.RoundTripper, install,
 		if !startup {
 			fmt.Fprintf(out, a.tr("Current %s · latest stable %s · no upgrade needed\n", "当前版本 %s，最新正式版 %s，无需升级。\n"), version, latest)
 		}
+		return nil
+	}
+	if apply == nil {
+		if startup {
+			fmt.Fprintln(out)
+		}
+		msg := fmt.Sprintf(a.tr("Version %s available (current %s). Update through the original installer or replace the standalone CLI from the official release.", "发现新版本 %s（当前 %s）。请用原安装工具升级，或从正式发布页更新独立 CLI。"), latest, version)
+		msg += "\nhttps://github.com/KJaebye/domino/releases/tag/" + tag
+		if install && !startup {
+			return errors.New(msg)
+		}
+		fmt.Fprintln(out, msg)
 		return nil
 	}
 	if startup || !install {
@@ -229,24 +249,32 @@ func (a *app) withUpgradeLock(run func() error) error {
 	return run()
 }
 
+func packageLauncher(path string) string {
+	switch {
+	case strings.HasPrefix(path, "/opt/homebrew/Cellar/domino/"):
+		return "/opt/homebrew/bin/domino"
+	case strings.HasPrefix(path, "/usr/local/Cellar/domino/"):
+		return "/usr/local/bin/domino"
+	case path == "/usr/bin/domino" || strings.HasPrefix(path, "/usr/lib/domino/cli/"):
+		return "/usr/bin/domino"
+	default:
+		return ""
+	}
+}
+
 func upgradePackage(path, tag string, automatic bool, inspect func(string, ...string) (string, bool), run func(bool, string, ...string) error) error {
 	if !stableVersion.MatchString(tag) {
 		return errors.New("invalid version")
 	}
-	launcher := ""
-	switch {
-	case strings.HasPrefix(path, "/opt/homebrew/Cellar/domino/"):
-		launcher = "/opt/homebrew/bin/domino"
-	case strings.HasPrefix(path, "/usr/local/Cellar/domino/"):
-		launcher = "/usr/local/bin/domino"
-	case path == "/usr/bin/domino" || strings.HasPrefix(path, "/usr/lib/domino/cli/"):
+	launcher := packageLauncher(path)
+	if launcher == "" {
+		return errors.New("unverified package ownership")
+	}
+	if launcher == "/usr/bin/domino" {
 		owner, ok := inspect("dpkg-query", "-S", path)
 		if !ok || !strings.HasPrefix(owner, "domino-proxy: ") {
 			return errors.New("unverified package ownership")
 		}
-		launcher = "/usr/bin/domino"
-	default:
-		return errors.New("update this build from its source checkout or signed package")
 	}
 	installed := func() (bool, error) {
 		actual, ok := inspect(launcher, "--version")
@@ -268,7 +296,7 @@ func upgradePackage(path, tag string, automatic bool, inspect func(string, ...st
 		if e := run(true, "apt-get", "update"); e != nil {
 			return e
 		}
-		if e := run(true, "apt-get", "install", "--yes", "--only-upgrade", "domino-proxy="+strings.TrimPrefix(tag, "v")); e != nil {
+		if e := run(true, "apt-get", "install", "--yes", "--only-upgrade", "domino-proxy="+strings.TrimPrefix(tag, "v")+"-1"); e != nil {
 			return e
 		}
 	} else if e := run(false, "brew", "upgrade", "KJaebye/tap/domino"); e != nil {
