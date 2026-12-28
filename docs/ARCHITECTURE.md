@@ -2,7 +2,7 @@
 
 ## 源码布局
 
-2.0 的命令行、终端工作台、Agent、SSH 和服务管理都在 `cmd/domino/`，独立的 macOS 启动器在 `cmd/domino-launcher/`。Go 测试与实现同目录，应用图标通过 `src/domino_assets` 嵌入。构建与验收命令见 [参与开发](../CONTRIBUTING.md)。仓库中的 Python 源码和历史测试用于维护 1.x 和核对兼容性。
+2.0 的命令行、终端工作台、Agent、SSH 和服务管理都在 `cmd/domino/`，独立的 macOS 启动器在 `cmd/domino-launcher/`。Go 测试与实现同目录，应用图标通过 `src/domino_assets` 嵌入。构建与验收命令见 [参与开发](../CONTRIBUTING.md)。1.x 实现和测试保留在历史标签中。Python 维护工具负责打包、分发和验收。
 
 ## 组件与职责
 

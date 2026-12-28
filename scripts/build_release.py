@@ -1,63 +1,31 @@
 #!/usr/bin/env python3
 """Build versioned local artifacts; never publish, install, or read user config."""
 import argparse
-import ast
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import hashlib
-import importlib.metadata
 import json
 import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
-import tarfile
 import tempfile
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-import domino_cli as cli
 if __package__:
     from . import native_release
 else:
     import native_release
 
 DISTRIBUTION = 'domino-proxy'
-WHEEL_NAME = DISTRIBUTION.replace('-', '_')
 VERSION_PATTERN = r'(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)'
 
 def wheel_name(version, distribution=DISTRIBUTION):
     if distribution == DISTRIBUTION and version.split('.')[0].isdigit() and int(version.split('.')[0]) >= 2:
         return native_release.wheel_name(version)
     return distribution.replace('-', '_') + f'-{version}-py3-none-any.whl'
-
-
-DOCUMENT_FILES = ('README.md','README.pypi.md','CHANGELOG.md','NOTICE','SECURITY.md','CONTRIBUTING.md') + tuple(
-    sorted(path.relative_to(ROOT).as_posix() for pattern in ['LICENSE','docs/*.md','assets/*','licenses/*']
-           for path in ROOT.glob(pattern) if path.is_file()))
-SOURCE_FILES = ('pyproject.toml',) + tuple('src/' + name for name in (*cli.CLI_MODULES, *cli.CLI_RESOURCES)) + DOCUMENT_FILES
-
-
-def source_version(inputs):
-    """Check both literal declarations without importing the staged CLI (Python 3.9+)."""
-    tree = ast.parse(inputs['src/domino_cli.py'].decode('utf-8'))
-    versions = [ast.literal_eval(node.value) for node in tree.body
-                if isinstance(node, ast.Assign)
-                and any(isinstance(target, ast.Name) and target.id == 'VERSION'
-                        for target in node.targets)]
-    # Only read the simple literal under [project], not other TOML version keys.
-    sections = re.split(r'(?m)^\[project\][ \t]*(?:#.*)?$', inputs['pyproject.toml'].decode('utf-8'))
-    project = re.split(r'(?m)^\s*\[', sections[1], maxsplit=1)[0] if len(sections) == 2 else ''
-    declared = re.findall(r'(?m)^version[ \t]*=[ \t]*(.*)$', project)
-    package = re.fullmatch(r'''(["'])(''' + VERSION_PATTERN + r''')\1[ \t]*(?:#.*)?''', declared[0]) if len(declared) == 1 else None
-    if (len(versions) != 1 or not isinstance(versions[0], str)
-            or not re.fullmatch(VERSION_PATTERN, versions[0]) or package is None
-            or versions[0] != package[2] or versions[0] != cli.VERSION):
-        raise ValueError('CLI VERSION and [project] version must match and use X.Y.Z')
-    return versions[0]
 
 
 def hashes(inputs):
@@ -107,50 +75,6 @@ def formula_text(archive, version, digest, base):
   end
 end
 '''.replace('BASE', base).replace('ARCHIVE', archive).replace('VERSION', version).replace('DIGEST', digest)
-
-
-def build(source, artifacts, inputs, version, base_url):
-    from packaging.specifiers import SpecifierSet
-    for dependency in ['prompt-toolkit','wcwidth','PyYAML']:
-        requirement=importlib.metadata.metadata(dependency).get('Requires-Python','')
-        if requirement and '3.9' not in SpecifierSet(requirement):
-            raise RuntimeError(f'{dependency} does not support Python 3.9; install .[dev] before building the runtime')
-    for name, content in inputs.items():
-        (source / name).parent.mkdir(parents=True,exist_ok=True)
-        (source / name).write_bytes(content)
-    subprocess.run([sys.executable, '-m', 'pip', 'wheel', '--no-build-isolation', '--no-deps',
-                    '--no-index', str(source), '--wheel-dir', str(artifacts), '--quiet'], check=True)
-    wheel = artifacts / wheel_name(version)
-    if not wheel.is_file() or set(artifacts.iterdir()) != {wheel}:
-        raise RuntimeError('Wheel build did not produce exactly the expected versioned wheel')
-    package = source.parent / f'domino-{version}'
-    package.mkdir()
-    cli.copy_cli(package)
-    # copy_cli supplies dependencies/licenses. Both artifacts use the frozen project inputs.
-    for name in (*cli.CLI_MODULES, *cli.CLI_RESOURCES):
-        (package / 'cli' / name).parent.mkdir(parents=True, exist_ok=True)
-        (package / 'cli' / name).write_bytes(inputs['src/' + name])
-    if not all((package / 'cli/_vendor' / name).is_dir() for name in ['yaml', 'prompt_toolkit', 'wcwidth']):
-        raise RuntimeError('Install project dependencies before building the runtime archive')
-    for name in DOCUMENT_FILES:
-        (package / name).parent.mkdir(parents=True,exist_ok=True)
-        (package / name).write_bytes(inputs[name])
-    for name, module in [('domino', 'domino_cli'), ('domino-install', 'domino_install')]:
-        binary = package / 'bin' / name
-        binary.parent.mkdir(exist_ok=True)
-        binary.write_text('#!/usr/bin/env python3\nimport sys\nfrom pathlib import Path\n'
-                          'root=Path(__file__).resolve().parents[1]/"cli"\n'
-                          'sys.path[:0]=[str(root),str(root/"_vendor")]\n'
-                          f'from {module} import main\nraise SystemExit(main())\n')
-        binary.chmod(0o755)
-    archive = artifacts / f'domino-runtime-{version}.tar.gz'
-    with tarfile.open(archive, 'w:gz') as bundle:
-        bundle.add(package, arcname=package.name)
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    base = base_url.rstrip('/') if base_url else 'https://REPLACE-WITH-PUBLIC-ARTIFACT-HOST'
-    formula = artifacts / ('domino.rb' if base_url else 'domino.rb.in')
-    formula.write_text(formula_text(archive.name, version, digest, base))
-    return [wheel, archive, formula]
 
 
 def publish(artifacts, output):
@@ -313,12 +237,11 @@ def main():
         if (parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password
                 or parsed.query or parsed.fragment):
             parser.error('--base-url must be a public HTTPS directory')
-    native = (ROOT / 'cmd/domino/main.go').is_file()
     def capture():
-        return native_release.sources(ROOT) if native else {n: (ROOT/n).read_bytes() for n in SOURCE_FILES}
+        return native_release.sources(ROOT)
     try:
         inputs = capture()
-        version = native_release.version_at(ROOT) if native else source_version(inputs)
+        version = native_release.version_at(ROOT)
     except (OSError, ValueError, SyntaxError, TypeError) as error:
         parser.error('Version/source preflight failed: ' + str(error))
     output = Path(os.path.abspath(args.output or ROOT / 'dist/release'))
@@ -333,7 +256,7 @@ def main():
             source, artifacts = work / 'source', work / 'artifacts'
             source.mkdir()
             artifacts.mkdir()
-            paths = (native_release.build if native else build)(source, artifacts, inputs, version, args.base_url)
+            paths = native_release.build(source, artifacts, inputs, version, args.base_url)
             if (hashes(capture()) != source_hashes
                     or Path(__file__).read_bytes() != builder):
                 raise RuntimeError('Sources changed during the build; no release delivered. Rebuild from a stable tree.')
@@ -341,7 +264,7 @@ def main():
                         'bytes': path.stat().st_size} for path in sorted(paths)]
             manifest = {'schema_version': 1, 'distribution': DISTRIBUTION, 'version': version, 'published': False,
                         'built_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
-                        **({'implementation': 'go'} if native else {'python': sys.version.split()[0]}), 'source_files': source_hashes,
+                        'implementation': 'go', 'source_files': source_hashes,
                         'build_script_sha256': hashlib.sha256(builder).hexdigest(), 'files': entries}
             release = artifacts / 'release.json'
             release.write_text(json.dumps(manifest, indent=2) + '\n')

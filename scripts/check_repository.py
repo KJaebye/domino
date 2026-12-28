@@ -72,21 +72,19 @@ def inspect(root):
                 elif url.fragment and location.suffix=='.md' and unquote(url.fragment) not in headings(location.read_text()):
                     errors.append({'path':name,'rule':'broken-local-anchor','target':value})
                 links+=1
-    tree=ast.parse((root/'src/domino_cli.py').read_text())
-    declarations={node.targets[0].id:ast.literal_eval(node.value) for node in tree.body if isinstance(node,ast.Assign)
-                  and isinstance(node.targets[0],ast.Name) and node.targets[0].id in ['VERSION','CLI_MODULES']}
-    for name in declarations['CLI_MODULES']:
-        if Path('src') / name not in files:errors.append({'path':'src/' + name,'rule':'module-not-in-public-candidates'})
-    if (root/'cmd/domino/main.go').is_file():
-        version,=re.findall(r'^const version = "(\d+\.\d+\.\d+)"$',(root/'cmd/domino/main.go').read_text(),re.M)
-        declarations['VERSION']=version
+    for name in ['cmd/domino/main.go','cmd/domino-launcher/main.go','go.mod','scripts/native_release.py']:
+        if Path(name) not in files:
+            errors.append({'path':name,'rule':'module-not-in-public-candidates'})
+    main=root/'cmd/domino/main.go'
+    versions=re.findall(r'^const version = "(\d+\.\d+\.\d+)"$',main.read_text(),re.M) if main.is_file() else []
+    version=versions[0] if len(versions)==1 else None
     match=re.search(r'(?m)^version\s*=\s*"([^"]+)"',(root/'pyproject.toml').read_text())
-    if not match or match[1]!=declarations['VERSION']:errors.append({'rule':'version-mismatch'})
+    if not match or match[1]!=version:errors.append({'rule':'version-mismatch'})
     for workflow in (root/'.github/workflows').glob('*.yml'):
         for line in workflow.read_text().splitlines():
             if 'uses:' in line and 'uses: ./' not in line and not re.search(r'uses:\s+[^\s@]+@[a-f0-9]{40}(?:\s|$)',line):
                 errors.append({'path':workflow.relative_to(root).as_posix(),'rule':'action-not-pinned'})
-    return {'version':declarations['VERSION'],'ok':not errors,'public_candidate_files':len(files),
+    return {'version':version,'ok':not errors,'public_candidate_files':len(files),
             'python39_syntax_files':python_files,'local_document_links':links,'license_selected':(root/'LICENSE').is_file(),
             'secret_values_printed':False,'errors':errors,'warnings':warnings}
 

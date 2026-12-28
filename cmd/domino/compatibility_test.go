@@ -343,7 +343,7 @@ func TestUpgradeGuardrails(t *testing.T) {
 		}
 		want := "brew upgrade KJaebye/tap/domino"
 		if path == "/usr/bin/domino" {
-			want = "apt-get update;apt-get install --yes --only-upgrade domino-proxy=2.1.0"
+			want = "apt-get update;apt-get install --yes --only-upgrade domino-proxy=2.1.0-1"
 		}
 		if strings.Join(commands, ";") != want {
 			t.Fatal(commands)

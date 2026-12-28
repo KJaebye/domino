@@ -15,8 +15,9 @@ class RepositoryChecksTests(unittest.TestCase):
     def fixture(self, root):
         for name in check.REQUIRED:
             path=root/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('')
-        (root/'src').mkdir(exist_ok=True)
-        (root/'src/domino_cli.py').write_text("VERSION='0.1.0'\nCLI_MODULES=('domino_cli.py',)\n")
+        for name in ['cmd/domino/main.go','cmd/domino-launcher/main.go','go.mod','scripts/native_release.py']:
+            path=root/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('')
+        (root/'cmd/domino/main.go').write_text('const version = "0.1.0"\n')
         (root/'pyproject.toml').write_text('[project]\nversion = "0.1.0"\n')
 
     def test_checkout_launcher_works_without_site_packages_and_root_has_no_python_modules(self):
@@ -45,7 +46,7 @@ class RepositoryChecksTests(unittest.TestCase):
     def test_missing_modules_and_broken_documentation_links_block_release_check(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);self.fixture(root)
-            (root/'src/domino_cli.py').write_text("VERSION='0.1.0'\nCLI_MODULES=('missing.py',)\n")
+            (root/'cmd/domino-launcher/main.go').unlink()
             (root/'README.md').write_text('[guide](docs/no-such-file.md)')
             report=check.inspect(root)
             self.assertEqual({v['rule'] for v in report['errors']},{'module-not-in-public-candidates','broken-local-link'})

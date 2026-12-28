@@ -2,9 +2,9 @@
 
 仓库开发约定统一维护在 [AGENTS.md](../AGENTS.md)；本页记录交付流程与验收范围。[Agent 接口文档](AGENT.md) 单独描述软件的机器协议。
 
-## 2.0.0 原生发行准备
+## 2.0.0 原生发行
 
-`cmd/domino/main.go` 中的稳定版本与 `pyproject.toml` 必须一致。历史 `src/domino_cli.py` 是 1.x 的代码，不用于构建 2.x 命令。原生制品使用 `scripts/native_release.py` 从指定源码生成，含四个平台的 CLI 和校验清单，不含 Mihomo 内核、订阅或私有配置。发布仍需审核合入 main，固定对应标签，运行完整候选构建，并通过基础设施审核、预演和维护者终端确认。开发机上的打包验证不代表公开发布。
+`cmd/domino/main.go` 中的稳定版本与 `pyproject.toml` 必须一致。1.x 代码保留在 `v1.3.5` 等历史标签中。原生制品使用 `scripts/native_release.py` 从指定源码生成，含四个平台的 CLI 和校验清单，不含 Mihomo 内核、订阅或私有配置。发布仍需审核合入 main，固定对应标签，运行完整候选构建，并通过基础设施审核、预演和维护者终端确认。开发机上的打包验证不代表公开发布。
 
 ## 1.3.3 发布准备 — 2026-12-08
 
@@ -83,48 +83,15 @@
 
 ## 构建本地发布产物
 
-```bash
-# 频繁开发的小功能只运行改动相关测试，例如：
-.venv/bin/python -m unittest discover -s tests -p test_delay_configs.py
-# 较大重构、正式发布前或明确要求时，才运行完整回归：
-# .venv/bin/python scripts/verify.py
-# 当前未发布的 1.3.0 开发快照使用全新输出目录，保留旧构建：
-.venv/bin/python scripts/build_release.py --output dist/本次开发快照
-# 正式交付目录沿用默认布局；构建本身不代表发布授权：
-.venv/bin/python scripts/build_release.py
-# 可选：SSH 载荷相关改动再运行受控 SSH 验证
-# .venv/bin/python scripts/verify_ssh.py
+先按[参与开发](../CONTRIBUTING.md)准备 Go、发布工具和测试内核。仅在新的验证目录中构建开发快照。已发布的版本补发时复用原始产物。
+
+```sh
+DOMINO_TEST_CORE="$PWD/build/test-mihomo" .venv/bin/python scripts/verify.py --require-core
+.venv/bin/python scripts/check_repository.py
+.venv/bin/python scripts/build_release.py --output "dist/check-$(git rev-parse --short HEAD)-$(date +%s)"
 ```
 
-沿用既有存放规则，不把默认目录改成 `dist/release/<版本>/`：
-
-```text
-dist/
-  domino_proxy-0.17.0-py3-none-any.whl      # 各版本 wheel，旧包保留
-  verification.json                  # 最近一次源码回归，不是安装同步证明
-  installed-verification.json        # 实际安装验证记录，不因构建而改写
-  ssh-verification.json              # SSH 验证记录，未重跑不能冒充当前通过
-  release/
-    domino_proxy-0.17.0-py3-none-any.whl
-    domino-runtime-0.17.0.tar.gz
-    domino.rb.in                     # 有 --base-url 时为 domino.rb
-    release.json                     # 当前发行清单，published: false
-    SHA256SUMS                       # 当前发行产物及清单的摘要
-    history/0.12.0/                  # 更新固定名称文件前原样归档的旧发行
-    history/0.13/                    # 更正版本名称前的构建，保留原始名称
-```
-
-`dist/release/` 中历史版本的 wheel/runtime 原地保留；当前清单只列本次产物，不将旧包混进新清单。已有旧发行须先通过原清单/摘要校验，再将其产物、Formula、清单与 SHA256SUMS 原样归档，随后更新当前固定名称文件；失败尝试恢复旧元数据并移除本次新包。旧版本归档已存在、旧清单损坏、输出为符号链接或同版本包已存在时拒绝构建。默认构建锁用于防止脚本并行交付；进程被强制终止时需人工检查锁、清单和历史归档，不宣称断电原子性。
-
-runtime 含纯 Python UI/YAML 依赖及其许可证，不包含 Mihomo 内核或用户配置。当前未发布的 1.3.0 开发快照及同源码特殊复建可用 `--output` 指定全新目录，此时只生成该目录的独立产物，不更新默认 `dist/` 和 `dist/release/`；指定目录已存在（包括空目录或符号链接）则拒绝。新目录不代表正式版本，源码快照由产物清单标识；已发布版本的后续代码变更必须使用新版本号。
-
-如已有公共地址，应在首次构建时指定 `--base-url https://你的发布域名/releases/0.17.0`，而不是向同一目录连续构建两次。也可为另一种分发形式显式选择新目录。模板地址必须替换为真实地址；生成带地址 Formula 也不会上传或发布。
-
-构建暂存显式源码列表，wheel/runtime 使用同一份项目模块快照。`release.json` 记录 UTC 时间、Python 版本、逐文件源码摘要、构建脚本摘要、产物大小和 SHA-256；SHA256SUMS 同时覆盖产物和清单。构建中源码变化会失败；暂存完成后交付，版本化包使用排他创建，固定名称元数据最后更新，release.json 最后落地。只有当前 release.json 与 SHA256SUMS 及所有列出的产物相符才视为完成。源码摘要不是 Git commit，也不意味着构建字节级可复现。
-
-交付前逐项校验 SHA256SUMS、wheel METADATA Version、模块与源码摘要，在临时 HOME、源码目录外实际运行打包 CLI 的 `--version`、`shell status`、`configs list`，区分源码回归与产物冒烟。可变的 `dist/verification.json` 不自动作为某个包的验证证书；只有本轮真实执行的测试才能报告为通过。构建需要当前环境已安装项目依赖和 setuptools；wheel 构建不从网络解析依赖，也不自动安装依赖。
-
-pip、Homebrew 与 apt 包只安装 CLI，不执行服务初始化钩子。完整本机安装由普通用户显式执行 `domino-install`；发布脚本、签名 apt 源与渠道验收见 [分发指南](DISTRIBUTION.md)。
+默认正式包仍由发布流程在 `dist/release/` 生成。原始软件包、摘要和历史归档不得覆盖。见[分发指南](DISTRIBUTION.md)。
 
 ## 直连资源布局
 
@@ -164,12 +131,7 @@ python3 scripts/build_resources.py --base-url https://你的域名/domino/ \
 
 ## 平台验证
 
-`scripts/verify.py` 输出 `dist/verification.json`，记录系统、架构、Python、测试数和跳过项。`DOMINO_TEST_CORE` 可指定临时校验内核。GitHub Actions 的 `Verify` 保留 macOS / Ubuntu × Python 版本矩阵，仅通过 `workflow_dispatch` 手动运行或作为复用测试 workflow 调用；日常 push、PR 和标签推送不自动触发完整测试。真实执行结果以 CI 为准，未运行的矩阵不能记为通过。
-
-三渠道统一发布在本机运行 `.venv/bin/python scripts/release_channels.py publish --version X.Y.Z --channels all`；先用 `--dry-run` 演练，或用 `--channels` 补发单个渠道。Twine、Homebrew 推送、APT 签名与上传均在本机完成，不要求 Actions 额度，也不把私钥放到 GitHub。已发布版本复用原始产物，不因发布工具改动重建软件或升版本。详情见 [分发说明](DISTRIBUTION.md#一个本机流程发布三个渠道)。`release.yml`、`Verify` / `Distribution smoke tests` 只提供可选测试入口；真实安装通过须有运行记录。
-
-`scripts/verify_ssh.py` 仅监听回环地址，临时生成测试密钥并启动用户级 sshd，使用临时 HOME 执行写操作，结束后停止进程和清理目录；某些系统不允许普通用户启动 sshd 时返回未验证状态，不修改系统 Remote Login。
-
+`scripts/verify.py --require-core` 依次运行 Go 完整回归、跨平台包测试和维护工具测试。详细用法见[参与开发](../CONTRIBUTING.md)。区分交叉编译、实际安装和真机现场网络验收。
 
 ## GitHub 发布准备
 
