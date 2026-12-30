@@ -17,6 +17,10 @@ type releaseFixture func(*http.Request) (*http.Response, error)
 
 func (f releaseFixture) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
+func githubOnly(r releaseFixture) []releaseSource {
+	return []releaseSource{{endpoint: releaseEndpoint, transport: r}}
+}
+
 func releaseReply(t *testing.T, body string) releaseFixture {
 	t.Helper()
 	return func(req *http.Request) (*http.Response, error) {
@@ -32,7 +36,7 @@ const nextRelease = `{"tag_name":"v99.0.0","draft":false,"prerelease":false}`
 
 func TestUpgradeRelease(t *testing.T) {
 	for _, bad := range []string{"[]", "{}", `{"tag_name":"v99.0.0"}`, strings.Replace(nextRelease, "false", "true", 1), strings.Replace(nextRelease, "false}", "true}", 1), strings.Replace(nextRelease, "v99", "v099", 1), strings.Replace(nextRelease, "0.0", "0.0-rc1", 1), strings.Replace(nextRelease, "0.0", "0.0;PRIVATE", 1), nextRelease + strings.Repeat(" ", maxReleaseBytes)} {
-		if tag, err := latestStable(releaseReply(t, bad), 2*time.Second); tag.Tag != "" || err != errReleaseUnavailable {
+		if tag, err := githubOnly(releaseReply(t, bad))[0].fetch(2 * time.Second); tag.Tag != "" || err != errReleaseUnavailable {
 			t.Fatal("invalid release accepted")
 		}
 	}
@@ -56,7 +60,7 @@ func TestUpgradeStartup(t *testing.T) {
 	check := func(r releaseFixture, install, startup bool) string {
 		t.Helper()
 		out.Reset()
-		if err := a.reportUpgrade(&out, r, install, startup, apply); err != nil {
+		if err := a.reportUpgrade(&out, githubOnly(r), install, startup, apply); err != nil {
 			t.Fatal(err)
 		}
 		return out.String()
@@ -69,17 +73,20 @@ func TestUpgradeStartup(t *testing.T) {
 	if s := check(current, true, false); !strings.Contains(s, "no upgrade needed") {
 		t.Fatal(s)
 	}
-	if s := check(next, false, true); !strings.Contains(s, "Version 99.0.0 available") || !strings.Contains(s, "domino upgrade") || !strings.Contains(s, "https://github.com/KJaebye/domino/releases/tag/v99.0.0") {
+	if s := check(next, false, false); !strings.Contains(s, "Version 99.0.0 available") || !strings.Contains(s, "domino upgrade") || !strings.Contains(s, "https://github.com/KJaebye/domino/releases/tag/v99.0.0") {
 		t.Fatal(s)
 	}
 	if _, err := os.Stat(filepath.Join(a.prefs, "upgrade.json")); !os.IsNotExist(err) {
 		t.Fatal("unexpected policy write")
 	}
 	offline := releaseFixture(func(*http.Request) (*http.Response, error) { return nil, errors.New("PRIVATE") })
+	if err := os.Remove(filepath.Join(a.home, ".cache/domino/release.json")); err != nil {
+		t.Fatal(err)
+	}
 	if s := check(offline, false, true); strings.Contains(s, "PRIVATE") || !strings.Contains(s, "unavailable") {
 		t.Fatal(s)
 	}
-	if err := a.reportUpgrade(&out, offline, false, false, apply); err == nil || strings.Contains(err.Error(), "PRIVATE") {
+	if err := a.reportUpgrade(&out, githubOnly(offline), false, false, apply); err == nil || strings.Contains(err.Error(), "PRIVATE") {
 		t.Fatal("explicit check must fail safely")
 	}
 	if err := a.upgrade([]string{"auto", "on"}); err != nil {
@@ -96,7 +103,7 @@ func TestUpgradeStartup(t *testing.T) {
 	}
 	a.zh = true
 	out.Reset()
-	if err := a.reportUpgrade(&out, next, true, false, func(stableRelease, bool) error { return errors.New("failed") }); err == nil || strings.Contains(out.String(), "已核验") {
+	if err := a.reportUpgrade(&out, githubOnly(next), true, false, func(stableRelease, bool) error { return errors.New("failed") }); err == nil || strings.Contains(out.String(), "已核验") {
 		t.Fatal("unverified upgrade reported as success")
 	}
 }
@@ -164,10 +171,13 @@ func TestUpgradeDispatch(t *testing.T) {
 	previous := http.DefaultTransport
 	defer func() { http.DefaultTransport = previous }()
 	checks := 0
-	reply := releaseReply(t, nextRelease)
+
 	http.DefaultTransport = releaseFixture(func(req *http.Request) (*http.Response, error) {
 		checks++
-		return reply(req)
+		if req.URL.String() != catalogEndpoint {
+			t.Fatal(req.URL)
+		}
+		return catalogResponse(), nil
 	})
 	invoke := func(expected int, args ...string) {
 		t.Helper()
@@ -177,14 +187,14 @@ func TestUpgradeDispatch(t *testing.T) {
 	}
 	t.Setenv("DOMINO_NO_UPDATE_CHECK", "0")
 	invoke(1)
-	invoke(2)
-	invoke(2, "--version")
-	invoke(2, "upgrade", "--help")
-	invoke(2, "list", "--json")
-	invoke(2, "upgrade", "auto", "status")
+	invoke(1)
+	invoke(1, "--version")
+	invoke(1, "upgrade", "--help")
+	invoke(1, "list", "--json")
+	invoke(1, "upgrade", "auto", "status")
 	t.Setenv("DOMINO_NO_UPDATE_CHECK", "1")
-	invoke(2)
-	invoke(3, "upgrade", "check")
+	invoke(1)
+	invoke(2, "upgrade", "check")
 	if _, err := os.Stat(filepath.Join(a.prefs, "upgrade.json")); !os.IsNotExist(err) {
 		t.Fatal("unexpected policy write")
 	}
@@ -199,7 +209,7 @@ func TestStandaloneUpgradeNotice(t *testing.T) {
 		a.zh = zh
 		for _, mode := range [][2]bool{{false, false}, {true, false}, {false, true}} {
 			var out strings.Builder
-			err := a.reportUpgrade(&out, releaseReply(t, nextRelease), mode[0], mode[1], nil)
+			err := a.reportUpgrade(&out, githubOnly(releaseReply(t, nextRelease)), mode[0], mode[1], nil)
 			if (err != nil) != mode[0] {
 				t.Fatal(err)
 			}

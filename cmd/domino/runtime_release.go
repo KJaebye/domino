@@ -18,10 +18,12 @@ type stableRelease struct {
 	Tag        string `json:"tag_name"`
 	Prerelease *bool
 	Draft      *bool
-	Assets     []struct {
-		Name, Digest string
-		Size         int64
-	}
+	Assets     []releaseAsset
+}
+
+type releaseAsset struct {
+	Name, Digest string
+	Size         int64
 }
 
 func (a *app) installRuntimeRelease(release stableRelease, fetch coreFetch) error {

@@ -3,7 +3,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+
 	"errors"
 	"fmt"
 	"io"
@@ -87,38 +87,6 @@ func (a *app) upgrade(args []string) error {
 	return a.checkUpgrade(len(args) == 0, false)
 }
 
-const releaseEndpoint = "https://api.github.com/repos/KJaebye/domino/releases/latest"
-const maxReleaseBytes = 1 << 20
-
-var errReleaseUnavailable = errors.New("release check unavailable")
-
-func latestStable(transport http.RoundTripper, timeout time.Duration) (stableRelease, error) {
-	var release stableRelease
-	client := http.Client{Transport: transport, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, err := http.NewRequest(http.MethodGet, releaseEndpoint, nil)
-	if err != nil {
-		return stableRelease{}, errReleaseUnavailable
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "Domino/"+version)
-	resp, err := client.Do(req)
-	if err != nil {
-		return stableRelease{}, errReleaseUnavailable
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || resp.ContentLength > maxReleaseBytes {
-		return stableRelease{}, errReleaseUnavailable
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxReleaseBytes+1))
-	if err != nil || len(data) > maxReleaseBytes {
-		return stableRelease{}, errReleaseUnavailable
-	}
-	if json.Unmarshal(data, &release) != nil || release.Prerelease == nil || release.Draft == nil || *release.Prerelease || *release.Draft || !stableVersion.MatchString(release.Tag) {
-		return stableRelease{}, errReleaseUnavailable
-	}
-	return release, nil
-}
-
 func (a *app) checkUpgrade(install, startup bool) error {
 	path, err := runningCLI()
 	if err != nil {
@@ -149,18 +117,14 @@ func (a *app) checkUpgrade(install, startup bool) error {
 	if !canUpgrade {
 		apply = nil
 	}
-	return a.reportUpgrade(os.Stdout, http.DefaultTransport, install, startup, apply)
+	return a.reportUpgrade(os.Stdout, releaseSources(http.DefaultTransport), install, startup, apply)
 }
 
-func (a *app) reportUpgrade(out io.Writer, transport http.RoundTripper, install, startup bool, apply func(stableRelease, bool) error) error {
-	timeout := 15 * time.Second
-	if startup {
-		timeout = 2 * time.Second
-	}
-	release, err := latestStable(transport, timeout)
+func (a *app) reportUpgrade(out io.Writer, sources []releaseSource, install, startup bool, apply func(stableRelease, bool) error) error {
+	release, err := a.findRelease(sources, startup)
 	tag := release.Tag
 	if err != nil {
-		msg := a.tr("Update check unavailable. Try domino upgrade check later.", "暂时无法检查新版本，请稍后运行 domino upgrade check。")
+		msg := a.tr("Update check unavailable. Try domino upgrade check later.", "暂时无法检查新版本，请稍后运行 domino upgrade check。") + " (" + err.Error() + ")"
 		if !startup {
 			return errors.New(msg)
 		}
