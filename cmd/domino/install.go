@@ -204,14 +204,8 @@ func (a *app) stage(root string, opts options) error {
 	if err := stageCLIs(filepath.Join(root, "cli")); err != nil {
 		return err
 	}
-	for _, name := range []string{"completion.bash", "completion.zsh"} {
-		b, err := assets.ReadFile("assets/" + name)
-		if err != nil {
-			return err
-		}
-		if err = save(filepath.Join(root, "cli", name), b); err != nil {
-			return err
-		}
+	if err := stageCompletions(filepath.Join(root, "cli")); err != nil {
+		return err
 	}
 	if runtime.GOOS == "darwin" {
 		if err := makeApp(root); err != nil {
@@ -382,17 +376,28 @@ func (a *app) replaceInstallation(stage string, opts options) (failure error) {
 		return err
 	}
 	launcher := filepath.Join(a.home, ".local/bin/domino")
-	if err = noLinks(launcher, filepath.Dir(launcher)); err != nil {
+	path, err := runningCLI()
+	if err != nil {
 		return err
 	}
-	old, err := os.ReadFile(launcher)
-	if err != nil && !os.IsNotExist(err) {
-		return err
+	if !packageOwnsLauncher(path, launcher) {
+		if err = noLinks(launcher, filepath.Dir(launcher)); err != nil {
+			return err
+		}
+		old, err := os.ReadFile(launcher)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if len(old) > 0 && !strings.Contains(string(old), "# Managed by Domino CLI") {
+			return errors.New("existing local command is not managed by Domino")
+		}
+		// Keep the package manager's command first in PATH.
+		if packageLauncher(path) == "" {
+			files[launcher] = []byte(managedLauncher)
+		} else if len(old) > 0 {
+			files[launcher] = nil
+		}
 	}
-	if len(old) > 0 && !strings.Contains(string(old), "# Managed by Domino CLI") {
-		return errors.New("existing local command is not managed by Domino")
-	}
-	files[launcher] = []byte("#!/bin/sh\n# Managed by Domino CLI\nexec \"$HOME/.local/share/domino/cli/domino\" \"$@\"\n")
 	before := changes{}
 	for path := range files {
 		b, err := os.ReadFile(path)
@@ -456,6 +461,9 @@ func (a *app) replaceInstallation(stage string, opts options) (failure error) {
 		}
 		for path, b := range before {
 			attempt(writePreserve(path, b))
+			if path == launcher && b != nil {
+				attempt(os.Chmod(path, 0700))
+			}
 		}
 		if runtime.GOOS == "darwin" {
 			if installed {
@@ -491,8 +499,10 @@ func (a *app) replaceInstallation(stage string, opts options) (failure error) {
 			return err
 		}
 	}
-	if err = os.Chmod(launcher, 0700); err != nil {
-		return err
+	if files[launcher] != nil {
+		if err = os.Chmod(launcher, 0700); err != nil {
+			return err
+		}
 	}
 	if err = s.installUnit(a, batch); err != nil {
 		return err
@@ -669,4 +679,17 @@ func (a *app) restoreInstallation(dir string, opts options) error {
 	}
 	opts["restore"] = dir
 	return a.replaceInstallation(stage, opts)
+}
+
+func stageCompletions(dir string) error {
+	for _, name := range []string{"completion.bash", "completion.zsh"} {
+		b, err := assets.ReadFile("assets/" + name)
+		if err != nil {
+			return err
+		}
+		if err = save(filepath.Join(dir, name), b); err != nil {
+			return err
+		}
+	}
+	return nil
 }

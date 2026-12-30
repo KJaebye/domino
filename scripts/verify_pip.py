@@ -70,7 +70,7 @@ def verify(release, previous_release=None):
         assert json.loads(query([str(binary / 'domino'), '--output', 'json', 'capabilities']))['data']['application_version'] == version
         if manifest.get('implementation') == 'go':
             assert not list((root / 'venv').rglob('domino_cli.py'))
-            assert len(list((root / 'venv/share/domino/cli/domino-targets').glob('domino-*'))) == 4
+            assert len(list((root / 'venv/share/domino-proxy/cli/domino-targets').glob('domino-*'))) == 4
         else:
             run([str(binary / 'python'), '-I', '-c', 'import prompt_toolkit,yaml,domino_install; assert not domino_install.domino_cli.PACKAGE_MANAGED'])
             unchanged(home, baseline, 'CLI and dependency import')

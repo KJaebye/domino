@@ -21,7 +21,7 @@ func releaseReply(t *testing.T, body string) releaseFixture {
 	t.Helper()
 	return func(req *http.Request) (*http.Response, error) {
 		deadline, ok := req.Context().Deadline()
-		if !ok || time.Until(deadline) > 3*time.Second || req.Method != "GET" || req.URL.String() != releaseEndpoint || req.Header.Get("Authorization") != "" || req.Header.Get("Cookie") != "" || req.Header.Get("User-Agent") != "Domino/"+version || req.Header.Get("Accept") != "application/vnd.github+json" {
+		if !ok || time.Until(deadline) > 16*time.Second || req.Method != "GET" || req.URL.String() != releaseEndpoint || req.Header.Get("Authorization") != "" || req.Header.Get("Cookie") != "" || req.Header.Get("User-Agent") != "Domino/"+version || req.Header.Get("Accept") != "application/vnd.github+json" {
 			t.Fatal("unexpected release request")
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), ContentLength: -1}, nil
@@ -32,7 +32,7 @@ const nextRelease = `{"tag_name":"v99.0.0","draft":false,"prerelease":false}`
 
 func TestUpgradeRelease(t *testing.T) {
 	for _, bad := range []string{"[]", "{}", `{"tag_name":"v99.0.0"}`, strings.Replace(nextRelease, "false", "true", 1), strings.Replace(nextRelease, "false}", "true}", 1), strings.Replace(nextRelease, "v99", "v099", 1), strings.Replace(nextRelease, "0.0", "0.0-rc1", 1), strings.Replace(nextRelease, "0.0", "0.0;PRIVATE", 1), nextRelease + strings.Repeat(" ", maxReleaseBytes)} {
-		if tag, err := latestStable(releaseReply(t, bad)); tag != "" || err != errReleaseUnavailable {
+		if tag, err := latestStable(releaseReply(t, bad), 2*time.Second); tag.Tag != "" || err != errReleaseUnavailable {
 			t.Fatal("invalid release accepted")
 		}
 	}
@@ -45,7 +45,8 @@ func TestUpgradeStartup(t *testing.T) {
 	a.zh = false
 	var out bytes.Buffer
 	var calls []bool
-	apply := func(tag string, automatic bool) error {
+	apply := func(release stableRelease, automatic bool) error {
+		tag := release.Tag
 		if tag != "v99.0.0" {
 			t.Fatal(tag)
 		}
@@ -95,7 +96,7 @@ func TestUpgradeStartup(t *testing.T) {
 	}
 	a.zh = true
 	out.Reset()
-	if err := a.reportUpgrade(&out, next, true, false, func(string, bool) error { return errors.New("failed") }); err == nil || strings.Contains(out.String(), "已核验") {
+	if err := a.reportUpgrade(&out, next, true, false, func(stableRelease, bool) error { return errors.New("failed") }); err == nil || strings.Contains(out.String(), "已核验") {
 		t.Fatal("unverified upgrade reported as success")
 	}
 }

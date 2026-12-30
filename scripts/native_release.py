@@ -131,9 +131,9 @@ def make_wheel(root, output, version, files):
         for key, body in sorted(files.items()):
             if key.startswith('bin/'):
                 entry = key[4:]
-                add(name + '.data/scripts/' + entry, launcher(entry, '$bin/../share/domino/cli'), 0o755)
+                add(name + '.data/scripts/' + entry, launcher(entry, '$bin/../share/domino-proxy/cli'), 0o755)
             else:
-                add(name + '.data/data/share/domino/' + key, body, 0o755 if executable(key) else 0o644)
+                add(name + '.data/data/share/domino-proxy/' + key, body, 0o755 if executable(key) else 0o644)
         rows.writerow([info + 'RECORD', '', ''])
         z.writestr(info + 'RECORD', record.getvalue())
     return path

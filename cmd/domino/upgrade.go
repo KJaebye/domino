@@ -92,35 +92,31 @@ const maxReleaseBytes = 1 << 20
 
 var errReleaseUnavailable = errors.New("release check unavailable")
 
-func latestStable(transport http.RoundTripper) (string, error) {
-	client := http.Client{Transport: transport, Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+func latestStable(transport http.RoundTripper, timeout time.Duration) (stableRelease, error) {
+	var release stableRelease
+	client := http.Client{Transport: transport, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, err := http.NewRequest(http.MethodGet, releaseEndpoint, nil)
 	if err != nil {
-		return "", errReleaseUnavailable
+		return stableRelease{}, errReleaseUnavailable
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "Domino/"+version)
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", errReleaseUnavailable
+		return stableRelease{}, errReleaseUnavailable
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || resp.ContentLength > maxReleaseBytes {
-		return "", errReleaseUnavailable
+		return stableRelease{}, errReleaseUnavailable
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxReleaseBytes+1))
 	if err != nil || len(data) > maxReleaseBytes {
-		return "", errReleaseUnavailable
-	}
-	var release struct {
-		Tag        string `json:"tag_name"`
-		Prerelease *bool
-		Draft      *bool
+		return stableRelease{}, errReleaseUnavailable
 	}
 	if json.Unmarshal(data, &release) != nil || release.Prerelease == nil || release.Draft == nil || *release.Prerelease || *release.Draft || !stableVersion.MatchString(release.Tag) {
-		return "", errReleaseUnavailable
+		return stableRelease{}, errReleaseUnavailable
 	}
-	return release.Tag, nil
+	return release, nil
 }
 
 func (a *app) checkUpgrade(install, startup bool) error {
@@ -128,15 +124,41 @@ func (a *app) checkUpgrade(install, startup bool) error {
 	if err != nil {
 		return err
 	}
+	managed := a.runningRuntime(path)
+	canUpgrade := managed || packageLauncher(path) != "" || archiveRoot(path) != ""
+	// An explicit upgrade can repair an older runtime offline, even when
+	// the package manager already reports the newest application version.
+	if install && !startup && !managed {
+		var changed bool
+		err = a.withUpgradeLock(func() error {
+			var syncErr error
+			changed, syncErr = a.syncRuntime(path)
+			return syncErr
+		})
+		if err != nil {
+			return err
+		}
+		if changed {
+			fmt.Printf(a.tr("Runtime CLI upgraded to %s. Reopen your terminal.\n", "运行环境已升级至 %s，请重新打开终端。\n"), version)
+			if !canUpgrade {
+				return nil
+			}
+		}
+	}
 	apply := a.installUpgrade
-	if packageLauncher(path) == "" {
+	if !canUpgrade {
 		apply = nil
 	}
 	return a.reportUpgrade(os.Stdout, http.DefaultTransport, install, startup, apply)
 }
 
-func (a *app) reportUpgrade(out io.Writer, transport http.RoundTripper, install, startup bool, apply func(string, bool) error) error {
-	tag, err := latestStable(transport)
+func (a *app) reportUpgrade(out io.Writer, transport http.RoundTripper, install, startup bool, apply func(stableRelease, bool) error) error {
+	timeout := 15 * time.Second
+	if startup {
+		timeout = 2 * time.Second
+	}
+	release, err := latestStable(transport, timeout)
+	tag := release.Tag
 	if err != nil {
 		msg := a.tr("Update check unavailable. Try domino upgrade check later.", "暂时无法检查新版本，请稍后运行 domino upgrade check。")
 		if !startup {
@@ -187,20 +209,37 @@ func (a *app) reportUpgrade(out io.Writer, transport http.RoundTripper, install,
 	if !install {
 		return nil
 	}
-	if err = apply(tag, startup); err != nil {
+	if err = apply(release, startup); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, a.tr("Verified Domino %s or newer. The next invocation uses the installed version.\n", "已核验 Domino %s 或更新版本，下次运行生效。\n"), latest)
 	return nil
 }
 
-func (a *app) installUpgrade(tag string, automatic bool) error {
+func (a *app) installUpgrade(release stableRelease, automatic bool) error {
 	path, err := runningCLI()
 	if err != nil {
 		return err
 	}
 	return a.withUpgradeLock(func() error {
-		return upgradePackage(path, tag, automatic, query, runPackageCommand)
+		if a.runningRuntime(path) || archiveRoot(path) != "" {
+			return a.installRuntimeRelease(release, downloadWithRoute)
+		}
+		inspect := func(program string, args ...string) (string, bool) {
+			if len(args) == 1 && args[0] == "--version" {
+				return runtimeVersion(program)
+			}
+			return query(program, args...)
+		}
+		if e := upgradePackage(path, release.Tag, automatic, inspect, runPackageCommand); e != nil {
+			return e
+		}
+		launcher := packageLauncher(path)
+		actual, ok := runtimeVersion(launcher)
+		if !ok || !stableVersion.MatchString(strings.TrimSpace(actual)) {
+			return errors.New("package version unavailable")
+		}
+		return a.syncIfInstalled(launcher, strings.TrimSpace(actual))
 	})
 }
 
@@ -250,6 +289,9 @@ func (a *app) withUpgradeLock(run func() error) error {
 }
 
 func packageLauncher(path string) string {
+	if prefix := wheelPrefix(path); prefix != "" {
+		return filepath.Join(prefix, "bin/domino")
+	}
 	switch {
 	case strings.HasPrefix(path, "/opt/homebrew/Cellar/domino/"):
 		return "/opt/homebrew/bin/domino"
@@ -298,6 +340,10 @@ func upgradePackage(path, tag string, automatic bool, inspect func(string, ...st
 		}
 		if e := run(true, "apt-get", "install", "--yes", "--only-upgrade", "domino-proxy="+strings.TrimPrefix(tag, "v")+"-1"); e != nil {
 			return e
+		}
+	} else if wheelPrefix(path) != "" {
+		if err := upgradeWheel(path, tag, inspect, run); err != nil {
+			return err
 		}
 	} else if e := run(false, "brew", "upgrade", "KJaebye/tap/domino"); e != nil {
 		return e

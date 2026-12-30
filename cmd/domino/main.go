@@ -28,7 +28,7 @@ func printAsset(name string) error {
 	return err
 }
 
-const version = "2.0.0"
+const version = "2.0.1"
 
 var errUsage = errors.New("invalid command or arguments; see domino --help")
 
@@ -380,6 +380,11 @@ func main() {
 		}
 		if len(args) == 1 && args[0] == "--workspace-read" {
 			err = a.workspaceWorker()
+		} else if len(args) == 1 && args[0] == "--sync-runtime" {
+			var path string
+			if path, err = runningCLI(); err == nil {
+				_, err = a.syncRuntime(path)
+			}
 		} else if isMachine(args) {
 			a.machine = true
 			os.Exit(a.agent(args))
