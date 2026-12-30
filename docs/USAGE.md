@@ -18,7 +18,7 @@ domino user@192.168.1.10 deploy    # 将翻墙能力复制到指定电脑
 
 ## 软件更新
 
-不带参数运行 `domino` 时，会联网查询 Domino 最新正式 Release。有新版时显示版本号、下载页面和 `domino upgrade` 提示；默认不下载安装。每次启动均检查，网络请求最多等待约 3 秒；断网或检查失败会显示暂不可用，不影响首页和后续命令。只检查 Domino 软件，不检查 Mihomo 内核、配置订阅、草稿或预发布版本，不降级较新的本机版本。`--version`、帮助、补全、JSON/Agent 命令与其他子命令不触发这项启动检查。
+不带参数运行 `domino` 时，首页会检查最新正式版，成功结果缓存在 `~/.cache/domino/release.json`，有效期 6 小时。手动运行 `domino upgrade check`、`domino upgrade` 或准备自动安装新版时，始终重新联网核对版本。先直连自有下载站的 `catalog.json`，失败后尝试环境变量配置的代理，再依次尝试 GitHub API 直连和代理。遵守 `NO_PROXY`，没有可用代理时跳过相应步骤。有新版时显示版本号、下载页面和 `domino upgrade` 提示；默认不下载安装。首页联网检查合计最多等待约 3 秒；断网或检查失败会显示暂不可用，不影响首页和后续命令。只检查 Domino 软件，不检查 Mihomo 内核、配置订阅、草稿或预发布版本，不降级较新的本机版本。`--version`、帮助、补全、JSON/Agent 命令与其他子命令不触发这项启动检查。
 
 ```bash
 domino upgrade check       # 手动检查正式最新版

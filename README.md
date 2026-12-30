@@ -6,7 +6,7 @@
 
 # Domino
 
-**Domino 2.0.1** 使用 Go 编写。macOS 和 Linux 的原生程序不需要 Python。下列命令适用于 2.0，旧版 Python 安装包仍使用 1.x 版本号。
+**Domino 2.0.2** 使用 Go 编写。macOS 和 Linux 的原生程序不需要 Python。下列命令适用于 2.0，旧版 Python 安装包仍使用 1.x 版本号。
 
 **捕获本机代理，一键部署到另一台电脑，让翻墙像 domino 一样简单。**
 
@@ -26,7 +26,7 @@ domino user@192.168.1.10
 
 ### 1. 安装
 
-2.0 的 GitHub Release 提供 `domino-runtime-2.0.1.tar.gz`。先将它与同版 `SHA256SUMS` 放在一个目录，核对摘要后解压。运行 `./domino-2.0.1/bin/domino --version` 检查版本。保留整个解压目录，跨平台部署需要其中的其他架构程序。Homebrew、APT 和 PyPI 安装方法见[分发指南](docs/DISTRIBUTION.md)。
+2.0 的 GitHub Release 提供 `domino-runtime-2.0.2.tar.gz`。先将它与同版 `SHA256SUMS` 放在一个目录，核对摘要后解压。运行 `./domino-2.0.2/bin/domino --version` 检查版本。保留整个解压目录，跨平台部署需要其中的其他架构程序。Homebrew、APT 和 PyPI 安装方法见[分发指南](docs/DISTRIBUTION.md)。
 
 从源码构建需要 Go 1.19 或更新版本和 Make。先在项目目录运行下列命令。
 

@@ -164,7 +164,7 @@ func TestRuntimeReleaseIntegrity(t *testing.T) {
 	a := newApp(t.TempDir())
 	payload := []byte("changed")
 	reply := strings.TrimSuffix(nextRelease, "}") + `,"assets":[{"name":"domino-runtime-99.0.0.tar.gz","size":7,"digest":"sha256:` + digest([]byte("trusted")) + `"}]}`
-	release, err := latestStable(releaseReply(t, reply), 2*time.Second)
+	release, err := githubOnly(releaseReply(t, reply))[0].fetch(2 * time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
