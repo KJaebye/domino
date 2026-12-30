@@ -6,7 +6,7 @@
 
 # Domino
 
-**Domino 2.0.0** 使用 Go 编写。macOS 和 Linux 的原生程序不需要 Python。下列命令适用于 2.0，旧版 Python 安装包仍使用 1.x 版本号。
+**Domino 2.0.1** 使用 Go 编写。macOS 和 Linux 的原生程序不需要 Python。下列命令适用于 2.0，旧版 Python 安装包仍使用 1.x 版本号。
 
 **捕获本机代理，一键部署到另一台电脑，让翻墙像 domino 一样简单。**
 
@@ -26,7 +26,7 @@ domino user@192.168.1.10
 
 ### 1. 安装
 
-2.0 的 GitHub Release 提供 `domino-runtime-2.0.0.tar.gz`。先将它与同版 `SHA256SUMS` 放在一个目录，核对摘要后解压。运行 `./domino-2.0.0/bin/domino --version` 检查版本。保留整个解压目录，跨平台部署需要其中的其他架构程序。Homebrew、APT 和 PyPI 安装方法见[分发指南](docs/DISTRIBUTION.md)。
+2.0 的 GitHub Release 提供 `domino-runtime-2.0.1.tar.gz`。先将它与同版 `SHA256SUMS` 放在一个目录，核对摘要后解压。运行 `./domino-2.0.1/bin/domino --version` 检查版本。保留整个解压目录，跨平台部署需要其中的其他架构程序。Homebrew、APT 和 PyPI 安装方法见[分发指南](docs/DISTRIBUTION.md)。
 
 从源码构建需要 Go 1.19 或更新版本和 Make。先在项目目录运行下列命令。
 
@@ -39,6 +39,15 @@ make build
 若只需管理远端，可直接使用 `./build/domino`。要从安装后的机器继续跨平台部署，请运行 `make package`，校验并解压 `build/packages/` 中与本机匹配的压缩包，在解压目录运行 `./install.sh`。请保留 `domino-targets/`，它包含另外三个平台的 CLI 和校验清单。
 
 需要在本机安装服务时，运行 `./install.sh` 或 `./build/domino init`。它会安装 Mihomo、生成服务和终端配置。已有安装建议先备份，并在隔离环境验证迁移。首次访问局域网时，请允许 Domino 的本地网络权限。macOS 默认接入 Zsh，Ubuntu 默认接入 Bash。重开终端后可使用 `domino` 及 Tab 补全。
+
+#### 从 2.0.1 开始升级
+
+在安装 Domino 的电脑上直接执行 `domino upgrade`。通过 SSH 部署的电脑可以独立升级，无需连接原电脑。也可以在管理端运行 `domino USER@IP upgrade`。只检查版本时运行 `domino upgrade check`。
+
+- 独立部署和完整解压的 GitHub 正式包会校验运行包的大小、SHA-256、平台和版本。保留解压目录的完整结构并确保当前用户可写。
+- APT、Homebrew 和 PyPI 安装会使用对应的包管理工具。保留安装时的 pip 或 pipx 环境。包管理器可能要求管理员授权。
+- 升级保留配置、节点、Mihomo 和 Geo。手动检查超时为 15 秒，首页检查为 2 秒。更早发布的程序不具备新增的独立升级能力。
+- `domino uninstall --dry-run` 可预览清理范围。确认卸载会删除配置、节点和备份。通过包管理器安装的 CLI 仍由原包管理器卸载。
 
 ### 2. 准备配置
 

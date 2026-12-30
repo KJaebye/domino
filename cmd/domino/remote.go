@@ -115,11 +115,28 @@ func (a *app) remoteCommand(target string, args []string) error {
 	}
 	action := args[0]
 
+	bare := len(args) == 1 || len(args) == 2 && args[1] == "--batch"
+	if action == "deploy" && bare {
+		// A bare redeploy must not replace a legacy user's active profile with
+		// whichever profile happens to be selected on the sending computer.
+		var probe bytes.Buffer
+		if err := r.ssh(`root="$HOME/.local/share/domino"; if test -f "$root/manifest.json" && test -f "$root/cli/domino_cli.py" && ! test -e "$root/cli/domino"; then echo domino-legacy; else echo domino-deploy; fi`, nil, &probe, false); err != nil {
+			return err
+		}
+		switch lastRemoteLine(probe.String()) {
+		case "domino-legacy":
+			action = "upgrade"
+			args[0] = action
+		case "domino-deploy":
+		default:
+			return errors.New("could not identify remote installation")
+		}
+	}
 	if action == "deploy" || action == "plan" {
 		return a.deploy(r, action, args[1:])
 	}
-
-	executable, _, cleanup, e := r.commandCLI(action == "scan", action == "catch" || action == "init" || action == "install")
+	upgrade := action == "upgrade" && bare
+	executable, _, cleanup, e := r.commandCLI(action == "scan", action == "catch" || action == "init" || action == "install", upgrade)
 	if e != nil {
 		return e
 	}
@@ -315,9 +332,15 @@ func (a *app) deploymentSource(batch bool) (string, error) {
 	return sources[0], nil
 }
 
+// Login banners may precede the probe result.
+func lastRemoteLine(out string) string {
+	out = strings.TrimSpace(out)
+	return out[strings.LastIndexByte(out, '\n')+1:]
+}
+
 // Probe before dispatch so a failed write never triggers a second attempt.
 // Fresh targets and older installations run a private copy for this command.
-func (r remote) commandCLI(force, install bool) (string, string, func(), error) {
+func (r remote) commandCLI(force, install, upgrade bool) (string, string, func(), error) {
 	const installed = `"$HOME/.local/share/domino/cli/domino"`
 	if !force && !install {
 		var out bytes.Buffer
@@ -329,11 +352,12 @@ func (r remote) commandCLI(force, install bool) (string, string, func(), error) 
 		if e := r.ssh(probe, nil, &out, false); e != nil {
 			return "", "", nil, e
 		}
-		if strings.TrimSpace(out.String()) == version {
+		live := lastRemoteLine(out.String())
+		if live == version || upgrade && newer(live, version) {
 			return installed, "", func() {}, nil
 		}
 	}
-	dir, cleanup, e := r.stageCLI(install)
+	dir, cleanup, e := r.stageCLI(install || upgrade)
 	if e != nil {
 		return "", "", nil, e
 	}
@@ -402,7 +426,7 @@ func (r remote) stageCLI(install bool) (string, func(), error) {
 
 func (a *app) remoteOperation(r remote, op string, flags options, params object) (object, int, error) {
 	r.flags = append(r.flags, "-o", "BatchMode=yes")
-	exe, dir, cleanup, e := r.commandCLI(op == "source.list" || op == "source.inspect", op == "deployment.apply" || op == "service.install")
+	exe, dir, cleanup, e := r.commandCLI(op == "source.list" || op == "source.inspect", op == "deployment.apply" || op == "service.install", false)
 	if e != nil {
 		return nil, 5, e
 	}
